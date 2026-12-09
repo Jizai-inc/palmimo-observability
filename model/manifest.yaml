@@ -1,0 +1,9 @@
+file_format: definition_manifest/2.0
+name: palmimo-observability
+description: Telemetry that palmimo-observability emits for the Palmimo SDK.
+schema_url: https://palmimo.dev/schemas/observability/0.1.0
+dependencies:
+  - schema_url: https://opentelemetry.io/schemas/1.45.0
+    registry_path: https://github.com/open-telemetry/semantic-conventions.git@fb30ca17193b551473b1f43c315482918ab6987c[model]
+  - schema_url: https://opentelemetry.io/schemas/semconv-genai/0.1.0
+    registry_path: https://github.com/open-telemetry/semantic-conventions-genai.git@d0e74ba6c48bcc4ded473b1828a8212f06b23753[model]

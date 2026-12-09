@@ -1,0 +1,216 @@
+# Publishes palmimo-observability via Trusted Publishing (OIDC).
+# Schema (`schema-v*`) releases do not run this workflow. See README.md.
+#
+# A pre-release (a tag with a hyphen, e.g. v1.2.0-rc1) and a manual
+# workflow_dispatch run both stop after the testpypi/smoke jobs -- neither
+# satisfies the `pypi` job's `if:`, so nothing but a published,
+# non-prerelease GitHub Release ever reaches PyPI. workflow_dispatch exists
+# to rehearse the TestPyPI path without a release; it uploads a dev-suffixed
+# version so the rehearsal never occupies a release version on TestPyPI.
+#
+# The workflow file name (`publish.yml`) and the two environment names
+# (`pypi`, `testpypi`) are fixed by the Trusted Publisher registrations on
+# PyPI and TestPyPI -- renaming any of them breaks OIDC trust and requires
+# re-registering there first.
+name: Publish
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    if: github.event_name == 'workflow_dispatch' || startsWith(github.event.release.tag_name, 'v')
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      # A rehearsal (workflow_dispatch) builds a PEP 440 dev release,
+      # `X.Y.Z.dev<run id>`, instead of the version in pyproject.toml: TestPyPI
+      # accepts a version once, so a rehearsal at the plain version would
+      # consume it and a later release at that version would be skipped
+      # silently by `skip-existing` below, leaving the smoke job to validate
+      # the rehearsal build instead of the release build. (A local version,
+      # `+rehearsal`, would be the natural marker but PyPI rejects those.)
+      - name: Read the package version
+        id: version
+        env:
+          REHEARSAL: ${{ github.event_name == 'workflow_dispatch' }}
+        run: |
+          set -euo pipefail
+          version="$(grep -m1 '^version = ' pyproject.toml | sed -E 's/version = "(.*)"/\1/')"
+          if [ "$REHEARSAL" = "true" ]; then
+            version="${version}.dev${GITHUB_RUN_ID}"
+            sed -i -E "s/^version = \".*\"/version = \"${version}\"/" pyproject.toml
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      # PEP 440 has no hyphen; SemVer's pre-release separator (`-rc1`) is
+      # dropped rather than translated, matching how hatchling/setuptools
+      # normalize a version like "1.2.0-rc1" to "1.2.0rc1".
+      - name: Verify the release tag matches the package version
+        if: github.event_name == 'release'
+        env:
+          TAG: ${{ github.event.release.tag_name }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          normalized="${TAG#v}"
+          normalized="${normalized//-/}"
+          if [ "$normalized" != "$VERSION" ]; then
+            echo "release tag $TAG (normalized to $normalized) does not match" \
+                 "pyproject.toml version $VERSION" >&2
+            exit 1
+          fi
+
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          enable-cache: true
+      - run: uv build --out-dir dist
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dist
+          path: dist/
+
+  testpypi:
+    needs: build
+    runs-on: ubuntu-latest
+    environment: testpypi
+    permissions:
+      id-token: write
+      contents: read
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dist
+          path: dist
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+        with:
+          repository-url: https://test.pypi.org/legacy/
+          skip-existing: true
+
+  # Installs the just-published TestPyPI build the same way a user would
+  # (not from the local dist/ dir), so this exercises the actual PyPI
+  # metadata rather than the build job's own artifact. PyPI is the first
+  # index and TestPyPI only a fallback, with `unsafe-first-match` so a
+  # version PyPI lacks is taken from TestPyPI: dependencies resolve from PyPI
+  # and a same-named package on TestPyPI can never shadow one of them.
+  #
+  # No uv cache here: this job has no lockfile for the cache key to follow,
+  # and a restored cache would hold an index listing that predates the
+  # publish (simple-index pages carry a ten-minute max-age), defeating the
+  # retry loop below.
+  smoke:
+    needs: [build, testpypi]
+    runs-on: ubuntu-latest
+    env:
+      VERSION: ${{ needs.build.outputs.version }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dist
+          path: dist
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+      - run: uv venv /tmp/smoke-venv
+
+      # TestPyPI's index can lag behind a publish by tens of seconds.
+      - name: Install from TestPyPI, retrying while the index catches up
+        run: |
+          set -euo pipefail
+          for attempt in 1 2 3 4 5; do
+            if uv pip install --python /tmp/smoke-venv/bin/python \
+                --refresh-package palmimo-observability \
+                --index-url https://pypi.org/simple/ \
+                --extra-index-url https://test.pypi.org/simple/ \
+                --index-strategy unsafe-first-match \
+                "palmimo-observability[sdk]==${VERSION}"; then
+              exit 0
+            fi
+            echo "install attempt $attempt failed, retrying in 30s" >&2
+            sleep 30
+          done
+          exit 1
+
+      # The version alone does not prove the index served this run's build:
+      # `skip-existing` on the testpypi job keeps a re-run from failing, but
+      # it also means an earlier upload at the same version would be the one
+      # installed above. Comparing digests closes that gap -- hatchling builds
+      # are reproducible, so a same-source rebuild has the same digest and
+      # only a different build fails here.
+      - name: Verify the installed wheel is this run's build
+        run: |
+          /tmp/smoke-venv/bin/python - <<'VERIFY'
+          import hashlib
+          import json
+          import os
+          import pathlib
+          import sys
+          import urllib.request
+
+          version = os.environ["VERSION"]
+          (wheel,) = pathlib.Path("dist").glob("*.whl")
+          local = hashlib.sha256(wheel.read_bytes()).hexdigest()
+
+          with urllib.request.urlopen(f"https://test.pypi.org/pypi/palmimo-observability/{version}/json") as response:
+              files = json.load(response)["urls"]
+          published = {f["filename"]: f["digests"]["sha256"] for f in files}
+          remote = published.get(wheel.name)
+          if remote != local:
+              print(f"TestPyPI holds {wheel.name} with sha256 {remote}, this run built {local}", file=sys.stderr)
+              print("the smoke test above did not exercise this run's build; bump the version", file=sys.stderr)
+              sys.exit(1)
+          print(f"{wheel.name} sha256 {local} matches TestPyPI")
+          VERIFY
+
+      - name: Import and write a local span
+        run: |
+          /tmp/smoke-venv/bin/python - <<'SMOKE'
+          from pathlib import Path
+          from tempfile import TemporaryDirectory
+
+          import palmimo_observability  # noqa: F401
+          from palmimo_observability.sdk import LocalFiles, configure
+
+          with TemporaryDirectory() as output_dir:
+              telemetry = configure(service_name="smoke", to=LocalFiles(output_dir=output_dir))
+              try:
+                  tracer = telemetry.tracer_provider.get_tracer("smoke")
+                  with tracer.start_as_current_span("smoke"):
+                      pass
+              finally:
+                  telemetry.shutdown()
+              lines = (Path(output_dir) / "traces.jsonl").read_text().splitlines()
+              assert len(lines) == 1, f"expected one trace line, got {len(lines)}"
+          SMOKE
+
+  pypi:
+    needs: smoke
+    if: github.event_name == 'release' && !github.event.release.prerelease
+    runs-on: ubuntu-latest
+    environment: pypi
+    permissions:
+      id-token: write
+      contents: read
+    steps:
+      # The release's prerelease flag can be cleared by hand in the UI; the
+      # tag name cannot, so PyPI is gated on the exact final-release form.
+      - name: Refuse anything but a final package tag
+        env:
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "release $TAG is not a final vX.Y.Z package tag; not uploading to PyPI" >&2
+            exit 1
+          fi
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dist
+          path: dist
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3

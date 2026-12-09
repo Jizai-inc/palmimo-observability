@@ -1,0 +1,69 @@
+file_format: definition/2
+spans:
+  - type: palmimo.motion
+    kind: internal
+    name:
+      templates: [palmimo.motion]
+    brief: "One per motion (`palmimo.motion.name`: `forward`, `wave`, `nod`, …), from its first frame to its end. However many `run()` calls step it, it is one span. Idle gets none."
+    stability: development
+    requirement_level: recommended
+    annotations:
+      python: {name: MOTION_SPAN_NAME}
+    attributes:
+      - ref: palmimo.motion.name
+        requirement_level: required
+      - ref: palmimo.servo.bus_connected
+        requirement_level: required
+      - ref: palmimo.motion.resumed
+        requirement_level: recommended
+      - ref: palmimo.outcome
+        requirement_level: required
+      - ref: error.type
+        requirement_level: recommended
+  - type: palmimo.operation
+    kind: internal
+    name:
+      templates: ["palmimo.{palmimo.operation.name}"]
+    brief: "`connect`, `disconnect`, `wake`, `sleep`, `return_to_neutral`, `perform_dance`, `play_realtime`, `play_keyframes`, `set_expression`, `say`; `limp` while a `limp()` block is active"
+    stability: development
+    requirement_level: recommended
+    attributes:
+      - ref: palmimo.operation.name
+        requirement_level: required
+      - ref: palmimo.servo.bus_connected
+        requirement_level: required
+      - ref: palmimo.motion.name
+        requirement_level: recommended
+      - ref: palmimo.outcome
+        requirement_level: required
+      - ref: error.type
+        requirement_level: recommended
+  - type: palmimo.execute_tool
+    kind: internal
+    name:
+      templates: ["execute_tool {gen_ai.tool.name}", execute_tool]
+      note: The bare execute_tool name is used when the tool name is not one the toolset knows.
+    brief: Each agent tool call
+    stability: development
+    requirement_level: recommended
+    attributes:
+      - ref: gen_ai.operation.name
+        requirement_level: required
+      - ref: gen_ai.tool.type
+        requirement_level: required
+      - ref: gen_ai.tool.name
+        requirement_level: required
+      - ref: gen_ai.tool.call.id
+        requirement_level: recommended
+      - ref: palmimo.tool.long_running
+        requirement_level: recommended
+      - ref: palmimo.tool.drives_servos
+        requirement_level: recommended
+      - ref: palmimo.tool.result.is_error
+        requirement_level: recommended
+      - ref: palmimo.servo.bus_connected
+        requirement_level: required
+      - ref: palmimo.outcome
+        requirement_level: required
+      - ref: error.type
+        requirement_level: recommended

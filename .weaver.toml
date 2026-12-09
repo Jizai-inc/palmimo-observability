@@ -1,0 +1,55 @@
+[live-check]
+advice_policies = ["builtin://otel.rego", "policies/live_check"]
+advice_preprocessor = "policies/live_check/advice.jq"
+advice_data = "model/reserved.json"
+search_all_attributes = false
+
+[live-check.otlp]
+grpc_port = 0
+http_port = 0
+admin_port = 0
+
+[[live-check.matchers]]
+id = "operation"
+sample_type = "span"
+when = '"palmimo.operation.name" in attributes'
+signal = "palmimo.operation"
+
+[[live-check.matchers]]
+id = "motion"
+sample_type = "span"
+when = 'name == "palmimo.motion"'
+signal = "palmimo.motion"
+
+[[live-check.matchers]]
+id = "execute_tool"
+sample_type = "span"
+when = '"gen_ai.operation.name" in attributes && attributes["gen_ai.operation.name"] == "execute_tool"'
+signal = "palmimo.execute_tool"
+
+[[live-check.matchers]]
+id = "span_event"
+sample_type = "span_event"
+when = 'name.startsWith("palmimo.")'
+attribute_groups = ["palmimo.span_event"]
+
+[[live-check.matchers]]
+id = "resource"
+sample_type = "resource"
+attribute_groups = ["palmimo.resource"]
+
+# missing_attribute, missing_event and missing_metric cannot tell a library name from an app's own, so
+# policies/live_check/palmimo.rego makes those checks. The others are about upstream stability and naming,
+# which this registry does not police.
+[[live-check.finding_filters]]
+exclude = ["missing_attribute", "missing_event", "missing_metric", "not_stable", "template_attribute", "missing_namespace"]
+
+# error_bits and error_bits.previous are deliberately both attributes.
+[[live-check.finding_filters]]
+exclude = ["illegal_namespace"]
+sample_names = ["palmimo.hardware.error_bits", "palmimo.hardware.error_bits.previous"]
+
+[[live-check.finding_level_overrides]]
+ids = ["undefined_enum_variant"]
+level = "violation"
+sample_names = ["palmimo.*"]

@@ -1,0 +1,69 @@
+file_format: definition/2
+metrics:
+  - name: hw.temperature
+    brief: Temperature in °C
+    instrument: gauge
+    unit: Cel
+    stability: development
+    requirement_level: recommended
+    annotations:
+      python: {name: HW_TEMPERATURE, member_of: Metric}
+    attributes:
+      - ref: hw.id
+        requirement_level: required
+      - ref: hw.type
+        requirement_level: required
+  - name: hw.voltage
+    brief: Input voltage in V
+    instrument: gauge
+    unit: V
+    stability: development
+    requirement_level: recommended
+    annotations:
+      python: {name: HW_VOLTAGE, member_of: Metric}
+    attributes:
+      - ref: hw.id
+        requirement_level: required
+      - ref: hw.type
+        requirement_level: required
+  - name: palmimo.servo.current
+    brief: Present current magnitude, in the servo's raw units (the overload guard's scale)
+    instrument: histogram
+    unit: "{raw}"
+    stability: development
+    requirement_level: recommended
+    annotations:
+      python: {name: SERVO_CURRENT, member_of: Metric}
+    attributes:
+      - ref: hw.id
+        requirement_level: required
+      - ref: hw.type
+        requirement_level: required
+  - name: palmimo.driver.read_failures
+    brief: Failed servo bus reads, every one (the event is rate-limited, the counter is not)
+    instrument: counter
+    unit: "{failure}"
+    stability: development
+    requirement_level: recommended
+    annotations:
+      python: {name: DRIVER_READ_FAILURES, member_of: Metric}
+    attributes:
+      - ref: palmimo.driver.operation
+        requirement_level: required
+      - ref: error.type
+        requirement_level: required
+  - name: hw.errors
+    brief: "Error bits newly set, for example `error.type=Overload`"
+    instrument: counter
+    unit: "{error}"
+    stability: development
+    requirement_level: recommended
+    annotations:
+      python: {name: HW_ERRORS, member_of: Metric}
+    attributes:
+      - ref: hw.id
+        requirement_level: required
+      - ref: hw.type
+        requirement_level: required
+      - ref: error.type
+        requirement_level: required

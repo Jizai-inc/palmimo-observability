@@ -1,0 +1,46 @@
+# The filter flattens the registry into what the template prints. It fails instead of
+# writing a file with a duplicated identifier or a class member that has no name.
+templates:
+  - template: semconv.py.j2
+    filter: |
+      def ident: ascii_upcase | gsub("[.]"; "_");
+      def py: (.annotations.python // {});
+      def dups: group_by(.) | map(select(length > 1) | .[0]);
+
+      .registry as $r
+      | ($r.attributes | map(.key)) as $own
+      | ($r.attributes | map({name: (py.name // (.key | ident)), value: .key})) as $own_keys
+      | ([$r.spans[], $r.events[], $r.metrics[], $r.attribute_groups[]]
+          | map(.attributes[]?.key)
+          | unique
+          | map(select(. as $k | $own | all(. != $k)))
+          | map({name: ident, value: .})) as $upstream_keys
+      | ($r.spans
+          | map(select(py.name != null)
+              | if (.name.templates[0].attributes | length) > 0
+                then error("span \(.type) has a name template with attributes; it cannot be a constant")
+                else {name: py.name, value: .name.templates[0].pattern} end)) as $span_names
+      | ($r.attributes
+          | map(select(py.enum != null)
+              | {class: py.enum,
+                 members: (.type.members
+                   | map({name: (py.name // error("enum member \(.id) needs annotations.python.name")),
+                          value: .value}))})) as $enums
+      | ([$r.events[], $r.metrics[]]
+          | map(. as $s | py as $p
+              | if ($p.name // "") == "" or ($p.member_of // "") == ""
+                then error("\($s.name) needs annotations.python.name and .member_of")
+                else {class: $p.member_of, name: $p.name, value: $s.name} end)
+          | group_by(.class)
+          | map({class: .[0].class, members: .})) as $named
+      | ($own_keys + $upstream_keys + $span_names) as $constants
+      | (($enums + $named) | map(.class as $c | .members | map("\($c).\(.name)")) | add) as $member_ids
+      | (($constants | map(.name)) + $member_ids | dups) as $dup_names
+      | if ($dup_names | length) > 0
+        then error("duplicate identifiers: \($dup_names | join(", "))")
+        else {schema_url: .schema_url,
+              constants: ($constants | sort_by(.name)),
+              classes: (($enums + $named) | map(.members |= sort_by(.name)) | sort_by(.class))}
+        end
+    application_mode: single
+    file_name: _semconv.py

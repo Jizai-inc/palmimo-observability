@@ -1,0 +1,219 @@
+file_format: definition/2
+attributes:
+  # --- Resource -------------------------------------------------------------
+  - key: palmimo.sdk.version
+    type: string
+    brief: Version of the installed palmimo-sdk package.
+    stability: development
+
+  # --- Spans ----------------------------------------------------------------
+  - key: palmimo.outcome
+    type:
+      members:
+        - {id: completed, value: completed, brief: The work finished., stability: development, annotations: {python: {name: COMPLETED}}}
+        - {id: cancelled, value: cancelled, brief: The work was cancelled., stability: development, annotations: {python: {name: CANCELLED}}}
+        - {id: rejected, value: rejected, brief: The request was refused before any work., stability: development, annotations: {python: {name: REJECTED}}}
+        - {id: failed, value: failed, brief: The work raised or reported an error., stability: development, annotations: {python: {name: FAILED}}}
+        - {id: aborted, value: aborted, brief: The process exited or got SIGTERM before the work ended., stability: development, annotations: {python: {name: ABORTED}}}
+        - {id: skipped, value: skipped, brief: There was nothing to act on (no display or speaker)., stability: development, annotations: {python: {name: SKIPPED}}}
+        - {id: replaced, value: replaced, brief: Another motion took over. palmimo.motion spans only., stability: development, annotations: {python: {name: REPLACED}}}
+        - {id: tripped, value: tripped, brief: An overload or rail guard forced IDLE. palmimo.motion spans only., stability: development, annotations: {python: {name: TRIPPED}}}
+        - {id: disconnected, value: disconnected, brief: The robot disconnected mid-motion. palmimo.motion spans only., stability: development, annotations: {python: {name: DISCONNECTED}}}
+    brief: How the work a span covers ended.
+    stability: development
+    annotations:
+      python: {enum: Outcome}
+  - key: palmimo.operation.name
+    type:
+      members:
+        - {id: connect, value: connect, brief: connect(), stability: development}
+        - {id: disconnect, value: disconnect, brief: disconnect(), stability: development}
+        - {id: wake, value: wake, brief: wake(), stability: development}
+        - {id: sleep, value: sleep, brief: sleep(), stability: development}
+        - {id: return_to_neutral, value: return_to_neutral, brief: return_to_neutral(), stability: development}
+        - {id: perform_dance, value: perform_dance, brief: perform_dance(), stability: development}
+        - {id: play_realtime, value: play_realtime, brief: play_realtime(), stability: development}
+        - {id: play_keyframes, value: play_keyframes, brief: play_keyframes(), stability: development}
+        - {id: set_expression, value: set_expression, brief: set_expression(), stability: development}
+        - {id: say, value: say, brief: say(), stability: development}
+        - {id: limp, value: limp, brief: limp(), stability: development}
+        - {id: nod, value: nod, brief: "nod(); only on a palmimo.motion.thermal_refused event, it has no span", stability: development}
+        - {id: head_shake, value: head_shake, brief: "head_shake(); only on a palmimo.motion.thermal_refused event, it has no span", stability: development}
+        - {id: look, value: look, brief: "look(); only on a palmimo.motion.thermal_refused event, it has no span", stability: development}
+    brief: The facade method a palmimo.<method> span covers, or the method a thermal_refused event refuses.
+    stability: development
+  - key: palmimo.motion.name
+    type: string
+    brief: Name of the motion (forward, wave, nod, ...).
+    stability: development
+  - key: palmimo.motion.resumed
+    type: boolean
+    brief: The span restarts the same motion right after a cancel.
+    stability: development
+  - key: palmimo.servo.bus_connected
+    type: boolean
+    brief: Whether the servo bus is connected.
+    stability: development
+  - key: palmimo.tool.long_running
+    type: boolean
+    brief: The tool is long running.
+    stability: development
+  - key: palmimo.tool.drives_servos
+    type: boolean
+    brief: The tool drives the servos.
+    stability: development
+  - key: palmimo.tool.result.is_error
+    type: boolean
+    brief: The tool call result is an error.
+    stability: development
+
+  # --- Events ---------------------------------------------------------------
+  - key: palmimo.state.previous
+    type: string
+    brief: State before the change.
+    stability: development
+  - key: palmimo.motion.previous
+    type: string
+    brief: Motion before the change.
+    stability: development
+  - key: palmimo.neck.lock_active
+    type: boolean
+    brief: Whether the neck lock is engaged.
+    stability: development
+  - key: palmimo.neck.thermal_state
+    type: string
+    brief: Thermal state of the neck (normal, warm, hot or unmonitored).
+    stability: development
+  - key: palmimo.overload.channel
+    type: string
+    brief: Channel whose overload guard tripped.
+    stability: development
+  - key: palmimo.overload.current_raw
+    type: int
+    brief: Present current that tripped the guard, in the servo's raw units.
+    stability: development
+  - key: palmimo.overload.threshold_raw
+    type: int
+    brief: Guard threshold, in the servo's raw units.
+    stability: development
+  - key: palmimo.overload.samples
+    type: int
+    brief: Consecutive samples over the threshold.
+    stability: development
+  - key: palmimo.rail.voltage
+    type: double
+    brief: Rail voltage that tripped the guard, in V.
+    stability: development
+  - key: palmimo.rail.threshold
+    type: double
+    brief: Guard threshold, in V.
+    stability: development
+  - key: palmimo.rail.samples
+    type: int
+    brief: Consecutive samples under the threshold.
+    stability: development
+  - key: palmimo.incident.file
+    type: string
+    brief: File name of the incident file, never its path.
+    stability: development
+  - key: palmimo.incident.schema
+    type: string
+    brief: Schema of the incident file header.
+    stability: development
+  - key: palmimo.incident.trigger
+    type: string[]
+    brief: Servos that triggered the incident.
+    stability: development
+  - key: palmimo.incident.truncated
+    type: boolean
+    brief: The incident file was truncated.
+    stability: development
+  - key: palmimo.hardware.error_bits
+    type: int
+    brief: Hardware error bits of a servo.
+    stability: development
+  - key: palmimo.hardware.error_bits.previous
+    type: int
+    brief: Hardware error bits before the change.
+    stability: development
+  - key: palmimo.hardware.error_names
+    type: string[]
+    brief: Names of the set hardware error bits.
+    stability: development
+  - key: palmimo.hardware.preexisting
+    type: boolean
+    brief: The error was already latched before this connection.
+    stability: development
+  - key: palmimo.connection.state
+    type:
+      members:
+        - {id: connected, value: connected, brief: The robot connected., stability: development}
+        - {id: failed, value: failed, brief: The connection attempt failed., stability: development}
+        - {id: disconnected, value: disconnected, brief: The robot disconnected., stability: development}
+    brief: State of the robot connection.
+    stability: development
+  - key: palmimo.limp.active
+    type: boolean
+    brief: Whether the limp block is active.
+    stability: development
+  - key: palmimo.joints
+    type: string[]
+    brief: Joints affected by limp().
+    stability: development
+  - key: palmimo.gaze.pitch
+    type: double
+    brief: Gaze pitch, normalized to [-1, 1].
+    stability: development
+  - key: palmimo.gaze.yaw
+    type: double
+    brief: Gaze yaw, normalized to [-1, 1].
+    stability: development
+  - key: palmimo.gaze.pitch_deg
+    type: double
+    brief: Gaze pitch in degrees.
+    stability: development
+  - key: palmimo.gaze.yaw_deg
+    type: double
+    brief: Gaze yaw in degrees.
+    stability: development
+  - key: palmimo.gaze.suppressed_updates
+    type: int
+    brief: Gaze updates dropped since the last event.
+    stability: development
+    annotations:
+      python: {name: PALMIMO_GAZE_SUPPRESSED}
+  - key: palmimo.motion.suppressed_refusals
+    type: int
+    brief: Refusals dropped since the last event.
+    stability: development
+    annotations:
+      python: {name: PALMIMO_REFUSALS_SUPPRESSED}
+  - key: palmimo.motion.failure_count
+    type: int
+    brief: Failures counted.
+    stability: development
+  - key: palmimo.motion.failure_duration_s
+    type: double
+    brief: Seconds from the first failure to the first success.
+    stability: development
+    annotations:
+      python: {name: PALMIMO_MOTION_FAILURE_DURATION}
+  - key: palmimo.driver.operation
+    type: string
+    brief: The servo read operation.
+    stability: development
+  - key: palmimo.driver.failure_count
+    type: int
+    brief: Failures since the last event.
+    stability: development
+  - key: palmimo.driver.silence_count
+    type: int
+    brief: Times the servo went silent since the last event.
+    stability: development
+
+  # --- Metrics --------------------------------------------------------------
+  # Also the name of the hw.temperature metric; the attribute is the neck temperature on thermal_transition.
+  - key: hw.temperature
+    type: double
+    brief: Temperature in degrees Celsius.
+    stability: development

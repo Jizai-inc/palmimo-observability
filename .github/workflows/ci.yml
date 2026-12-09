@@ -1,0 +1,165 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@6b9c6063abd6010835644d4c2e1bef4cf5cd0fca # v6.0.1
+        with:
+          version: '0.13.4'
+          python-version: '3.12'
+      - run: uv sync --group dev --extra sdk
+      - run: uv run pytest
+      - run: uv run ruff check .
+      - run: uv run ruff format --check .
+
+  semconv:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@6b9c6063abd6010835644d4c2e1bef4cf5cd0fca # v6.0.1
+        with:
+          version: '0.13.4'
+          python-version: '3.12'
+      - run: uv sync --group dev --extra sdk
+      - name: Install Weaver
+        run: |
+          echo "WEAVER=$RUNNER_TEMP/weaver-bin/weaver" >> "$GITHUB_ENV"
+          scripts/get_weaver.sh "$RUNNER_TEMP/weaver-bin"
+      - run: '"$WEAVER" registry check -r model --v2 --diagnostic-format gh_workflow_command'
+      - run: scripts/generate_semconv.sh
+      - run: git diff --exit-code
+      - run: uv run python scripts/check_schema_version.py
+      - run: uv run python scripts/check_live_telemetry.py --report "${{ runner.temp }}/live-check.json"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: live-check-report
+          path: ${{ runner.temp }}/live-check.json
+          if-no-files-found: warn
+
+  semconv-diff:
+    if: github.event_name == 'pull_request'
+    continue-on-error: true
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Install Weaver
+        id: install
+        continue-on-error: true
+        shell: bash
+        run: |
+          echo "WEAVER=$RUNNER_TEMP/weaver-bin/weaver" >> "$GITHUB_ENV"
+          scripts/get_weaver.sh "$RUNNER_TEMP/weaver-bin"
+      - name: Compare registry names and types
+        id: compare
+        shell: bash
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          INSTALL_OUTCOME: ${{ steps.install.outcome }}
+        run: |
+          body="$RUNNER_TEMP/semconv-comment.md"
+          names_md="$RUNNER_TEMP/names.md"
+          names_err="$RUNNER_TEMP/names.err"
+          no_diff=false
+
+          unchecked() {
+            printf '未検査（%s）\n' "$1" >> "$body"
+            if [[ -s "$names_err" ]]; then
+              {
+                printf '\n```text\n'
+                tail -n 20 "$names_err"
+                printf '```\n'
+              } >> "$body"
+            fi
+          }
+
+          printf '<!-- semconv-diff -->\n## Telemetry schema diff\n\n' > "$body"
+          baseline=$(git merge-base HEAD "$BASE_SHA")
+          if ! git cat-file -e "$baseline:model" 2>/dev/null; then
+            printf '比べる元がありません\n' >> "$body"
+          elif git diff --quiet "$baseline" HEAD -- model; then
+            printf '差分なし\n' >> "$body"
+            no_diff=true
+          else
+            # The archive's one top-level directory (model/) is the registry root: weaver drops it.
+            git archive --format=tar.gz --output="$RUNNER_TEMP/baseline.tar.gz" "$baseline" model
+            printf '### Names\n\n' >> "$body"
+            : > "$names_err"
+            if [[ "$INSTALL_OUTCOME" != success ]]; then
+              unchecked "Weaver を取得できなかったため、名前の差分は比較していません"
+            elif ! "$WEAVER" registry diff -r model --v2 --format markdown \
+              --baseline-registry "$RUNNER_TEMP/baseline.tar.gz" > "$names_md" 2> "$names_err"; then
+              unchecked "Weaver の名前の比較が失敗しました"
+            elif grep -q 'Baseline: unknown' "$names_md" || grep -q 'No registry manifest found' "$names_err"; then
+              unchecked "比べる元の registry を Weaver が読めませんでした"
+            else
+              cat "$names_md" >> "$body"
+            fi
+            printf '\n### Types and attributes\n\n' >> "$body"
+            git diff "$baseline" HEAD -- model/TYPES.md > "$RUNNER_TEMP/types.diff"
+            if [[ -s "$RUNNER_TEMP/types.diff" ]]; then
+              {
+                printf '```diff\n'
+                cat "$RUNNER_TEMP/types.diff"
+                printf '\n```\n'
+              } >> "$body"
+            else
+              printf '差分なし\n' >> "$body"
+            fi
+          fi
+
+          cat "$body" >> "$GITHUB_STEP_SUMMARY"
+          # A comment holds 65536 characters; the job summary above has the whole text.
+          if [[ $(wc -c < "$body") -gt 60000 ]]; then
+            python3 -c 'import sys; sys.stdout.write(open(sys.argv[1], "rb").read(60000).decode("utf-8", "ignore"))' "$body" > "$body.cut"
+            fences=$(grep -c '^```' "$body.cut" || true)
+            {
+              cat "$body.cut"
+              if (( fences % 2 == 1 )); then printf '\n```\n'; fi
+              printf '\n（長いため切り詰めました。全文は job summary にあります。）\n'
+            } > "$body"
+          fi
+          echo "no_diff=$no_diff" >> "$GITHUB_OUTPUT"
+      - name: Create or update the schema comment
+        if: github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          NO_DIFF: ${{ steps.compare.outputs.no_diff }}
+        run: |
+          endpoint="repos/$GITHUB_REPOSITORY/issues/$PR_NUMBER/comments"
+          ids=$(gh api --paginate "$endpoint" --jq \
+            '.[] | select(.user.login == "github-actions[bot]" and (.body | startswith("<!-- semconv-diff -->"))) | .id')
+          comment_id=${ids%%$'\n'*}
+          if [[ -n "$comment_id" ]]; then
+            gh api --method PATCH "repos/$GITHUB_REPOSITORY/issues/comments/$comment_id" \
+              -F "body=@$RUNNER_TEMP/semconv-comment.md"
+          elif [[ "$NO_DIFF" == true ]]; then
+            echo "No schema change and no earlier comment: nothing to post."
+          else
+            gh api --method POST "$endpoint" -F "body=@$RUNNER_TEMP/semconv-comment.md"
+          fi

@@ -1,0 +1,72 @@
+name: Schema release
+
+on:
+  push:
+    tags: ['schema-v*']
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    env:
+      TAG: ${{ github.ref_name }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check the tagged commit is on main
+        run: |
+          git merge-base --is-ancestor "$(git rev-parse "refs/tags/$TAG^{commit}")" origin/main \
+            || { echo "::error::$TAG is not on main"; exit 1; }
+      - uses: astral-sh/setup-uv@6b9c6063abd6010835644d4c2e1bef4cf5cd0fca # v6.0.1
+        with:
+          version: '0.13.4'
+          python-version: '3.12'
+      - run: uv sync --group dev --extra sdk
+      - name: Check tag against the manifest
+        run: |
+          uv run python - <<'PY'
+          import os
+          from pathlib import Path
+          import yaml
+
+          version = yaml.safe_load(Path("model/manifest.yaml").read_text())["schema_url"].rsplit("/", 1)[-1]
+          if os.environ["TAG"] != f"schema-v{version}":
+              raise SystemExit("tag version differs from schema_url in model/manifest.yaml")
+          if not (Path("schemas") / version).is_file():
+              raise SystemExit(f"missing schemas/{version}")
+          with open(os.environ["GITHUB_ENV"], "a") as env:
+              env.write(f"SCHEMA_VERSION={version}\n")
+          PY
+      - name: Install Weaver
+        run: |
+          echo "WEAVER=$RUNNER_TEMP/weaver-bin/weaver" >> "$GITHUB_ENV"
+          scripts/get_weaver.sh "$RUNNER_TEMP/weaver-bin"
+      - name: Check the registry and the generated files
+        run: |
+          "$WEAVER" registry check -r model --v2 --diagnostic-format gh_workflow_command
+          scripts/generate_semconv.sh
+          git diff --exit-code
+      - name: Package registry
+        run: |
+          "$WEAVER" registry package -r model --v2 -o "$RUNNER_TEMP/schema-package" \
+            --resolved-registry-uri "https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/resolved.yaml"
+      - name: Create or update the draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # `gh release create` makes a second draft when one exists for the tag, so a rerun reuses it.
+          releases=$(gh release list --limit 1000 --json tagName,isDraft --jq '.[] | "\(.tagName) \(.isDraft)"')
+          if grep -qxF "$TAG false" <<< "$releases"; then
+            echo "::error::$TAG is already published; the schema of a published version does not change"
+            exit 1
+          elif ! grep -qxF "$TAG true" <<< "$releases"; then
+            gh release create "$TAG" --verify-tag --draft --title "$TAG" --notes "Telemetry schema $SCHEMA_VERSION"
+          fi
+          gh release upload "$TAG" --clobber \
+            "$RUNNER_TEMP/schema-package/manifest.yaml" \
+            "$RUNNER_TEMP/schema-package/resolved.yaml" \
+            "schemas/$SCHEMA_VERSION"

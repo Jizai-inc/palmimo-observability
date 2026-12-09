@@ -1,0 +1,10 @@
+<!-- Generated from this registry by scripts/generate_semconv.sh. Do not edit. -->
+# Declared types
+
+One row per name. Pull request comments show the change in this file, because `weaver registry diff` does not report types, enum values, units or attribute changes.
+
+| Kind | Name | Span kind | Type or instrument | Unit | Enum values | Attributes |
+| --- | --- | --- | --- | --- | --- | --- |
+{% for r in ctx.rows -%}
+| {{ r.kind }} | `{{ r.name }}` | {{ r.span_kind }} | {{ r.type }} | {{ r.unit }} | {{ r.values }} | {{ r.attributes }} |
+{% endfor %}

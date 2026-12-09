@@ -1,0 +1,23 @@
+file_format: definition/2
+attribute_groups:
+  - id: palmimo.resource
+    visibility: public
+    brief: Attributes on every record's resource.
+    stability: development
+    attributes:
+      - ref: service.name
+        requirement_level: required
+      - ref: service.version
+        requirement_level: recommended
+      - ref: service.instance.id
+        requirement_level: recommended
+      - ref: deployment.environment.name
+        requirement_level: recommended
+      - ref: palmimo.sdk.version
+        requirement_level: recommended
+      - ref: telemetry.sdk.name
+        requirement_level: recommended
+      - ref: telemetry.sdk.language
+        requirement_level: recommended
+      - ref: telemetry.sdk.version
+        requirement_level: recommended

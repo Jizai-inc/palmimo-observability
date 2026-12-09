@@ -1,0 +1,14 @@
+# Generated from model/ by scripts/generate_semconv.sh. Do not edit.
+from typing import Final
+
+SCHEMA_URL: Final = "{{ ctx.schema_url }}"
+{% for c in ctx.constants %}
+{{ c.name }}: Final = "{{ c.value }}"
+{%- endfor %}
+{% for cls in ctx.classes %}
+
+class {{ cls.class }}:
+{%- for m in cls.members %}
+    {{ m.name }}: Final = "{{ m.value }}"
+{%- endfor %}
+{% endfor %}

@@ -1,0 +1,298 @@
+"""Optional SDK setup: providers that send traces, logs and metrics to one or more destinations.
+
+Destinations:
+
+- :class:`LocalFiles`: OTLP JSON Lines files written by this process.
+- :class:`DeviceCollector`: the OpenTelemetry Collector running on the robot, at a fixed local address (the default).
+  Where the data goes from there (files, a cloud backend) is the Collector's configuration, not the app's.
+
+This is the only module that imports the OpenTelemetry SDK. It needs the
+``[sdk]`` extra: ``pip install palmimo-observability[sdk]``.
+"""
+
+from __future__ import annotations
+
+import importlib.metadata
+import logging
+import os
+import sys
+import threading
+from collections.abc import Mapping, Sequence
+from contextvars import ContextVar
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Final, Protocol, runtime_checkable
+
+from opentelemetry import _logs, metrics, trace
+from opentelemetry._logs._internal import ProxyLoggerProvider  # logs API is still private upstream
+from opentelemetry.exporter.otlp.common.http import Compression
+from opentelemetry.exporter.otlp.json.file import FileSpanExporter
+from opentelemetry.exporter.otlp.json.file._log_exporter import FileLogExporter
+from opentelemetry.exporter.otlp.json.file.metric_exporter import FileMetricExporter
+from opentelemetry.exporter.otlp.json.http._log_exporter import OTLPLogExporter
+from opentelemetry.exporter.otlp.json.http.metric_exporter import OTLPMetricExporter
+from opentelemetry.exporter.otlp.json.http.trace_exporter import OTLPSpanExporter
+from opentelemetry.metrics._internal import _ProxyMeterProvider  # no public check for "not set yet"
+from opentelemetry.sdk._logs import LoggerProvider
+from opentelemetry.sdk._logs.export import BatchLogRecordProcessor, LogRecordExporter
+from opentelemetry.sdk.metrics import Histogram, MeterProvider
+from opentelemetry.sdk.metrics.export import AggregationTemporality, MetricReader, PeriodicExportingMetricReader
+from opentelemetry.sdk.resources import Resource
+from opentelemetry.sdk.trace import TracerProvider
+from opentelemetry.sdk.trace.export import BatchSpanProcessor, SpanExporter
+
+from . import _attributes as attrs
+
+__all__ = [
+    "DEVICE_COLLECTOR_ENDPOINT",
+    "Destination",
+    "DeviceCollector",
+    "LocalFiles",
+    "Telemetry",
+    "configure",
+    "default_output_dir",
+]
+
+# The Collector the Palmimo image installs (palmimo-otelcol.service) listens here, on loopback only.
+DEVICE_COLLECTOR_ENDPOINT: Final = "http://127.0.0.1:4318"
+
+# Per export, retries included. Short, so shutdown() on SIGTERM finishes even when the Collector is down.
+DEVICE_COLLECTOR_TIMEOUT_S: Final = 2.0
+
+
+def default_output_dir() -> Path:
+    """``$XDG_STATE_HOME/palmimo/telemetry``, next to the SDK's own ``incidents`` directory."""
+    state = os.environ.get("XDG_STATE_HOME", "")
+    root = Path(state) if state and Path(state).is_absolute() else Path.home() / ".local" / "state"
+    return root / "palmimo" / "telemetry"
+
+
+@runtime_checkable
+class Destination(Protocol):
+    """Where :func:`configure` sends telemetry. Each call builds fresh exporters for one set of providers."""
+
+    def span_exporter(self) -> SpanExporter: ...
+    def log_exporter(self) -> LogRecordExporter: ...
+    def metric_reader(self) -> MetricReader: ...
+
+
+@dataclass(frozen=True)
+class LocalFiles:
+    """``traces.jsonl``, ``logs.jsonl`` and ``metrics.jsonl`` under *output_dir*, written by this process.
+
+    Metrics are written every *metrics_export_interval_s* seconds and once more at shutdown. Histograms use
+    delta temporality, so each line's min / max cover that interval only.
+    """
+
+    output_dir: Path = field(default_factory=default_output_dir)
+    metrics_export_interval_s: float = 60.0
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "output_dir", Path(self.output_dir))  # also accept a str
+
+    def _ensure_dir(self) -> Path:
+        self.output_dir.mkdir(parents=True, exist_ok=True)  # the file exporter does not create it
+        return self.output_dir
+
+    def span_exporter(self) -> SpanExporter:
+        return FileSpanExporter(self._ensure_dir() / "traces.jsonl")
+
+    def log_exporter(self) -> LogRecordExporter:
+        return FileLogExporter(self._ensure_dir() / "logs.jsonl")
+
+    def metric_reader(self) -> MetricReader:
+        exporter = FileMetricExporter(
+            self._ensure_dir() / "metrics.jsonl", preferred_temporality={Histogram: AggregationTemporality.DELTA}
+        )
+        return PeriodicExportingMetricReader(exporter, export_interval_millis=self.metrics_export_interval_s * 1000)
+
+
+_device_export_active: ContextVar[bool] = ContextVar("palmimo_device_export_active", default=False)
+
+
+class _DeviceExportFailureFilter(logging.Filter):
+    def __init__(self) -> None:
+        super().__init__()
+        self._warned = False
+        self._lock = threading.Lock()
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        if _device_export_active.get() and record.levelno >= logging.WARNING:
+            with self._lock:
+                level = logging.DEBUG if self._warned else logging.WARNING
+                self._warned = True
+            record.levelno = level
+            record.levelname = logging.getLevelName(level)
+        return True
+
+
+_device_export_failure_filter = _DeviceExportFailureFilter()
+for _exporter_type in (OTLPSpanExporter, OTLPLogExporter, OTLPMetricExporter):
+    logging.getLogger(_exporter_type.__module__).addFilter(_device_export_failure_filter)
+
+
+class _DeviceExporter:
+    def export(self, *args: Any, **kwargs: Any) -> Any:
+        # Exporters share module loggers with applications; scope filtering to this export call.
+        token = _device_export_active.set(True)
+        try:
+            return super().export(*args, **kwargs)
+        finally:
+            _device_export_active.reset(token)
+
+
+class _DeviceSpanExporter(_DeviceExporter, OTLPSpanExporter):
+    pass
+
+
+class _DeviceLogExporter(_DeviceExporter, OTLPLogExporter):
+    pass
+
+
+class _DeviceMetricExporter(_DeviceExporter, OTLPMetricExporter):
+    pass
+
+
+@dataclass(frozen=True)
+class DeviceCollector:
+    """The OpenTelemetry Collector on the robot, over OTLP/HTTP (JSON) at :data:`DEVICE_COLLECTOR_ENDPOINT`.
+
+    JSON, not protobuf: the protobuf exporter needs ``protobuf>=5``, which apps pinned to
+    ``mediapipe==0.10.18`` (``protobuf<5``) cannot install.
+
+    The address is fixed on purpose: an app only declares that it sends to the robot's Collector, and
+    ``OTEL_EXPORTER_OTLP_*_ENDPOINT`` cannot redirect it. Export runs on background threads; if the Collector
+    is down, records are retried for up to :data:`DEVICE_COLLECTOR_TIMEOUT_S` per batch, then dropped, and
+    the robot carries on.
+    """
+
+    metrics_export_interval_s: float = 15.0
+
+    @staticmethod
+    def _url(signal: str) -> str:
+        return f"{DEVICE_COLLECTOR_ENDPOINT}/v1/{signal}"
+
+    def span_exporter(self) -> SpanExporter:
+        return _DeviceSpanExporter(
+            endpoint=self._url("traces"), timeout=DEVICE_COLLECTOR_TIMEOUT_S, compression=Compression.NONE
+        )
+
+    def log_exporter(self) -> LogRecordExporter:
+        return _DeviceLogExporter(
+            endpoint=self._url("logs"), timeout=DEVICE_COLLECTOR_TIMEOUT_S, compression=Compression.NONE
+        )
+
+    def metric_reader(self) -> MetricReader:
+        exporter = _DeviceMetricExporter(
+            endpoint=self._url("metrics"), timeout=DEVICE_COLLECTOR_TIMEOUT_S, compression=Compression.NONE
+        )
+        return PeriodicExportingMetricReader(exporter, export_interval_millis=self.metrics_export_interval_s * 1000)
+
+
+@dataclass(frozen=True)
+class Telemetry:
+    """The providers :func:`configure` built. Pass them to instrumentation, or use the globals."""
+
+    tracer_provider: TracerProvider
+    logger_provider: LoggerProvider
+    meter_provider: MeterProvider
+    destinations: tuple[Destination, ...]
+
+    def force_flush(self, timeout_millis: int = 30_000) -> bool:
+        traces = self.tracer_provider.force_flush(timeout_millis)
+        logs = self.logger_provider.force_flush(timeout_millis)
+        metrics_ = self.meter_provider.force_flush(timeout_millis)
+        return traces and logs and metrics_
+
+    def shutdown(self) -> None:
+        """Flush and close every destination (metrics get one last export). Call once, at application exit."""
+        self.tracer_provider.shutdown()
+        self.logger_provider.shutdown()
+        self.meter_provider.shutdown()
+
+
+def _palmimo_sdk_version() -> str | None:
+    try:
+        return importlib.metadata.version("palmimo-sdk")
+    except importlib.metadata.PackageNotFoundError:
+        return None
+
+
+def _build_resource(
+    service_name: str | None,
+    service_version: str | None,
+    environment: str | None,
+    extra: Mapping[str, str] | None,
+) -> Resource:
+    script_name = Path(sys.argv[0]).name if sys.argv and sys.argv[0] else ""
+    executable_name = Path(sys.executable).name if sys.executable else ""
+    fallback = (
+        f"unknown_service:{script_name or executable_name}" if script_name or executable_name else "unknown_service"
+    )
+    attributes: dict[str, str] = {}
+    if service_version:
+        attributes[attrs.SERVICE_VERSION] = service_version
+    if environment:
+        attributes[attrs.DEPLOYMENT_ENVIRONMENT_NAME] = environment
+    if sdk_version := _palmimo_sdk_version():
+        attributes[attrs.PALMIMO_SDK_VERSION] = sdk_version
+    attributes.update(extra or {})
+    attributes[attrs.SERVICE_NAME] = (
+        service_name or attributes.get(attrs.SERVICE_NAME) or os.environ.get("PALMIMO_SERVICE_NAME") or fallback
+    )
+    # Resource.create also merges OTEL_RESOURCE_ATTRIBUTES and the SDK defaults
+    # (telemetry.sdk.*, and a per-process service.instance.id).
+    return Resource.create(attributes)
+
+
+def _as_destinations(to: Destination | Sequence[Destination] | None) -> tuple[Destination, ...]:
+    if to is None:
+        return (DeviceCollector(),)
+    destinations = (to,) if isinstance(to, Destination) else tuple(to)
+    if not destinations:
+        raise ValueError("configure(to=...) needs at least one destination")
+    for destination in destinations:
+        if not isinstance(destination, Destination):
+            raise TypeError(f"not a destination: {destination!r} (use LocalFiles() or DeviceCollector())")
+    return destinations
+
+
+def _set_global_logger_and_meter_providers(logger_provider: LoggerProvider, meter_provider: MeterProvider) -> None:
+    if isinstance(_logs.get_logger_provider(), ProxyLoggerProvider):
+        _logs.set_logger_provider(logger_provider)
+    if isinstance(metrics.get_meter_provider(), _ProxyMeterProvider):
+        metrics.set_meter_provider(meter_provider)
+
+
+def configure(
+    *,
+    service_name: str | None = None,
+    service_version: str | None = None,
+    environment: str | None = None,
+    to: Destination | Sequence[Destination] | None = None,
+    resource_attributes: Mapping[str, str] | None = None,
+    set_global: bool = False,
+) -> Telemetry:
+    """Build tracer, logger and meter providers that send to *to* (default: ``DeviceCollector()``).
+
+    *to* is one destination or a list of them; every record goes to each.
+
+    Nothing global changes unless ``set_global=True``, and even then a provider
+    that is already installed is left in place.
+    """
+    destinations = _as_destinations(to)
+    resource = _build_resource(service_name, service_version, environment, resource_attributes)
+
+    tracer_provider = TracerProvider(resource=resource)
+    logger_provider = LoggerProvider(resource=resource)
+    for destination in destinations:
+        tracer_provider.add_span_processor(BatchSpanProcessor(destination.span_exporter()))
+        logger_provider.add_log_record_processor(BatchLogRecordProcessor(destination.log_exporter()))
+    meter_provider = MeterProvider(resource=resource, metric_readers=[d.metric_reader() for d in destinations])
+
+    if set_global:
+        if isinstance(trace.get_tracer_provider(), trace.ProxyTracerProvider):
+            trace.set_tracer_provider(tracer_provider)
+        _set_global_logger_and_meter_providers(logger_provider, meter_provider)
+
+    return Telemetry(tracer_provider, logger_provider, meter_provider, destinations)

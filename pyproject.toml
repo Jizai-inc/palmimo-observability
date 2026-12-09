@@ -1,0 +1,67 @@
+[project]
+name = "palmimo-observability"
+version = "0.1.0"
+description = "OpenTelemetry instrumentation for the Palmimo SDK: motions, agent tool calls, safety events and servo faults, written to local OTLP JSON Lines files or the robot's OpenTelemetry Collector."
+readme = "README.md"
+authors = [{ name = "Jizai Inc.", email = "noreply@jizai.ai" }]
+license = "Apache-2.0"
+requires-python = ">=3.12"
+dependencies = [
+    "opentelemetry-api>=1.45.2,<2",
+    "palmimo-sdk[agent]>=0.1.5,<0.2",
+]
+
+keywords = ["robotics", "palmimo", "opentelemetry", "observability"]
+# No License classifier: the SPDX `license` field above already declares it,
+# and hatchling/PyPI warn on the redundant pair.
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Developers",
+    "Intended Audience :: Education",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Software Development :: Embedded Systems",
+    "Typing :: Typed",
+]
+
+[project.urls]
+Homepage = "https://palmimo.dev"
+
+[project.optional-dependencies]
+sdk = [
+    "opentelemetry-exporter-otlp-json-file~=0.66b2",
+    "opentelemetry-exporter-otlp-json-http~=0.66b2",
+    "opentelemetry-sdk~=1.45.2",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[dependency-groups]
+dev = [
+    "opentelemetry-exporter-otlp-proto-http~=1.45.2",
+    "pre-commit>=4.7.0",
+    "pytest>=9.2.0",
+    "pytest-asyncio>=1.5.0",
+    "pyyaml>=6.0.4",
+    "ruff>=0.17.6",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_default_fixture_loop_scope = "function"
+addopts = "-m 'not hardware and not collector'"
+markers = [
+    "hardware: needs a real Palmimo robot; run on the robot with -m hardware",
+    "collector: needs otelcol-contrib (on PATH or OTELCOL_BIN); run with -m collector",
+]
+
+[tool.ruff]
+line-length = 120
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "W", "F", "I", "B", "UP"]

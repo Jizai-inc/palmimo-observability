@@ -1,0 +1,307 @@
+file_format: definition/2
+events:
+  - name: palmimo.hardware.overload_trip
+    brief: A leg overload guard stops a motion
+    stability: development
+    requirement_level: recommended
+    annotations:
+      python: {name: OVERLOAD_TRIP, member_of: Event}
+    attributes:
+      - ref: hw.id
+        requirement_level: required
+      - ref: hw.type
+        requirement_level: required
+      - ref: palmimo.overload.channel
+        requirement_level: required
+      - ref: palmimo.overload.current_raw
+        requirement_level: required
+      - ref: palmimo.overload.threshold_raw
+        requirement_level: required
+      - ref: palmimo.overload.samples
+        requirement_level: required
+      - ref: palmimo.motion.name
+        requirement_level: recommended
+  - name: palmimo.hardware.rail_trip
+    brief: A power rail guard stops a motion
+    stability: development
+    requirement_level: recommended
+    annotations:
+      python: {name: RAIL_TRIP, member_of: Event}
+    attributes:
+      - ref: hw.id
+        requirement_level: required
+      - ref: hw.type
+        requirement_level: required
+      - ref: palmimo.rail.voltage
+        requirement_level: required
+      - ref: palmimo.rail.threshold
+        requirement_level: required
+      - ref: palmimo.rail.samples
+        requirement_level: required
+      - ref: palmimo.motion.name
+        requirement_level: recommended
+  - name: palmimo.hardware.thermal_transition
+    brief: The neck thermal state changes
+    stability: development
+    requirement_level: recommended
+    annotations:
+      python: {name: THERMAL_TRANSITION, member_of: Event}
+    attributes:
+      - ref: hw.id
+        requirement_level: required
+      - ref: hw.type
+        requirement_level: required
+      - ref: palmimo.state.previous
+        requirement_level: required
+      - ref: hw.state
+        requirement_level: required
+      - ref: hw.temperature
+        requirement_level: recommended
+      - ref: palmimo.neck.lock_active
+        requirement_level: required
+  - name: palmimo.hardware.neck_lock_changed
+    brief: The neck lock engages or releases
+    stability: development
+    requirement_level: recommended
+    annotations:
+      python: {name: NECK_LOCK_CHANGED, member_of: Event}
+    attributes:
+      - ref: hw.id
+        requirement_level: required
+      - ref: palmimo.neck.lock_active
+        requirement_level: required
+  - name: palmimo.hardware.incident_recorded
+    brief: The SDK writes an incident file
+    stability: development
+    requirement_level: recommended
+    annotations:
+      python: {name: INCIDENT_RECORDED, member_of: Event}
+    attributes:
+      - ref: palmimo.incident.file
+        requirement_level: required
+      - ref: palmimo.incident.schema
+        requirement_level: recommended
+      - ref: palmimo.incident.trigger
+        requirement_level: recommended
+      - ref: palmimo.hardware.error_names
+        requirement_level: recommended
+      - ref: palmimo.incident.truncated
+        requirement_level: recommended
+  - name: palmimo.hardware.connection_changed
+    brief: The robot connects, fails to connect or disconnects
+    stability: development
+    requirement_level: recommended
+    annotations:
+      python: {name: CONNECTION_CHANGED, member_of: Event}
+    attributes:
+      - ref: palmimo.connection.state
+        requirement_level: required
+      - ref: error.type
+        requirement_level: recommended
+  - name: palmimo.hardware.limp_changed
+    brief: "A `limp()` block starts or ends"
+    stability: development
+    requirement_level: recommended
+    annotations:
+      python: {name: LIMP_CHANGED, member_of: Event}
+    attributes:
+      - ref: palmimo.limp.active
+        requirement_level: required
+      - ref: palmimo.joints
+        requirement_level: required
+  - name: palmimo.hardware.error_detected
+    brief: A servo's error bits change
+    stability: development
+    requirement_level: recommended
+    annotations:
+      python: {name: ERROR_DETECTED, member_of: DriverEvent}
+    attributes:
+      - ref: hw.id
+        requirement_level: required
+      - ref: hw.type
+        requirement_level: required
+      - ref: palmimo.hardware.error_bits
+        requirement_level: required
+      - ref: palmimo.hardware.error_names
+        requirement_level: recommended
+      - ref: palmimo.hardware.error_bits.previous
+        requirement_level: recommended
+      - ref: palmimo.hardware.preexisting
+        requirement_level: recommended
+  - name: palmimo.hardware.motor_silent
+    brief: "A servo stops answering (at most once every 5 seconds per servo; `palmimo.driver.silence_count` counts how often it went silent since the last event)"
+    stability: development
+    requirement_level: recommended
+    annotations:
+      python: {name: MOTOR_SILENT, member_of: DriverEvent}
+    attributes:
+      - ref: hw.id
+        requirement_level: required
+      - ref: hw.type
+        requirement_level: required
+      - ref: palmimo.driver.operation
+        requirement_level: required
+      - ref: palmimo.driver.silence_count
+        requirement_level: required
+  - name: palmimo.hardware.communication_failed
+    brief: "A servo bus read raises, or its request reaches no servo (`error.type` `unreached`, as with a loose cable); at most once every 5 seconds per read operation"
+    stability: development
+    requirement_level: recommended
+    annotations:
+      python: {name: COMMUNICATION_FAILED, member_of: DriverEvent}
+    attributes:
+      - ref: palmimo.driver.operation
+        requirement_level: required
+      - ref: error.type
+        requirement_level: required
+      - ref: palmimo.driver.failure_count
+        requirement_level: required
+  - name: palmimo.motion.changed
+    brief: The current motion changes
+    stability: development
+    requirement_level: recommended
+    annotations:
+      python: {name: MOTION_CHANGED, member_of: Event}
+    attributes:
+      - ref: palmimo.motion.previous
+        requirement_level: required
+      - ref: palmimo.motion.name
+        requirement_level: required
+  - name: palmimo.motion.run_failed
+    brief: "`run()` or `step()` raised (other than `MotionCancelled`), including while idle. Once at the first failure, then at most once every 10 seconds while it keeps failing, with `palmimo.motion.failure_count`; a new `error.type` emits at once"
+    stability: development
+    requirement_level: recommended
+    annotations:
+      python: {name: RUN_FAILED, member_of: Event}
+    attributes:
+      - ref: error.type
+        requirement_level: required
+      - ref: palmimo.motion.failure_count
+        requirement_level: required
+  - name: palmimo.motion.run_recovered
+    brief: "The first successful frame after `run_failed`: total `palmimo.motion.failure_count` and `palmimo.motion.failure_duration_s`"
+    stability: development
+    requirement_level: recommended
+    annotations:
+      python: {name: RUN_RECOVERED, member_of: Event}
+    attributes:
+      - ref: error.type
+        requirement_level: required
+      - ref: palmimo.motion.failure_count
+        requirement_level: required
+      - ref: palmimo.motion.failure_duration_s
+        requirement_level: required
+  - name: palmimo.motion.thermal_refused
+    brief: "`nod()`, `head_shake()` or `look()` is refused because the neck is hot (at most once per second per method; `palmimo.motion.suppressed_refusals` counts the refusals dropped in between)"
+    stability: development
+    requirement_level: recommended
+    annotations:
+      python: {name: THERMAL_REFUSED, member_of: Event}
+    attributes:
+      - ref: palmimo.operation.name
+        requirement_level: required
+      - ref: palmimo.neck.thermal_state
+        requirement_level: required
+      - ref: palmimo.neck.lock_active
+        requirement_level: required
+      - ref: palmimo.motion.suppressed_refusals
+        requirement_level: recommended
+  - name: palmimo.gaze.target_set
+    brief: "`look()` sets a new head target (at most once per second)"
+    stability: development
+    requirement_level: recommended
+    annotations:
+      python: {name: GAZE_TARGET_SET, member_of: Event}
+    attributes:
+      - ref: palmimo.gaze.pitch
+        requirement_level: recommended
+      - ref: palmimo.gaze.yaw
+        requirement_level: recommended
+      - ref: palmimo.gaze.pitch_deg
+        requirement_level: recommended
+      - ref: palmimo.gaze.yaw_deg
+        requirement_level: recommended
+      - ref: palmimo.gaze.suppressed_updates
+        requirement_level: recommended
+  - name: palmimo.motion.overload_trip
+    brief: "A leg overload guard stops a motion; added to the open `palmimo.motion` span"
+    stability: development
+    requirement_level: recommended
+    annotations:
+      palmimo: {signal: span_event}
+      python: {name: MOTION_OVERLOAD_TRIP, member_of: Event}
+    attributes:
+      - ref: hw.id
+        requirement_level: required
+      - ref: hw.type
+        requirement_level: required
+      - ref: palmimo.overload.channel
+        requirement_level: required
+      - ref: palmimo.overload.current_raw
+        requirement_level: required
+      - ref: palmimo.overload.threshold_raw
+        requirement_level: required
+      - ref: palmimo.overload.samples
+        requirement_level: required
+      - ref: palmimo.motion.name
+        requirement_level: recommended
+  - name: palmimo.motion.rail_trip
+    brief: "A power rail guard stops a motion; added to the open `palmimo.motion` span"
+    stability: development
+    requirement_level: recommended
+    annotations:
+      palmimo: {signal: span_event}
+      python: {name: MOTION_RAIL_TRIP, member_of: Event}
+    attributes:
+      - ref: hw.id
+        requirement_level: required
+      - ref: hw.type
+        requirement_level: required
+      - ref: palmimo.rail.voltage
+        requirement_level: required
+      - ref: palmimo.rail.threshold
+        requirement_level: required
+      - ref: palmimo.rail.samples
+        requirement_level: required
+      - ref: palmimo.motion.name
+        requirement_level: recommended
+  - name: palmimo.motion.cancel_requested
+    brief: "`cancel()` is called; added to the open `palmimo.motion` span and to a `perform_dance` / `play_*` span"
+    stability: development
+    requirement_level: recommended
+    annotations:
+      palmimo: {signal: span_event}
+      python: {name: MOTION_CANCEL_REQUESTED, member_of: Event}
+  - name: palmimo.tool.cancel_requested
+    brief: "`cancel_running()` stops the tool call that holds the robot; added to its `execute_tool` span"
+    stability: development
+    requirement_level: recommended
+    annotations:
+      palmimo: {signal: span_event}
+      python: {name: TOOL_CANCEL_REQUESTED, member_of: Event}
+attribute_groups:
+  - id: palmimo.span_event
+    visibility: public
+    brief: "Attributes of the span events above. live-check matches a span event to this group, not to its event: a span event is not a log-based event."
+    stability: development
+    attributes:
+      - ref: hw.id
+        requirement_level: recommended
+      - ref: hw.type
+        requirement_level: recommended
+      - ref: palmimo.overload.channel
+        requirement_level: recommended
+      - ref: palmimo.overload.current_raw
+        requirement_level: recommended
+      - ref: palmimo.overload.threshold_raw
+        requirement_level: recommended
+      - ref: palmimo.overload.samples
+        requirement_level: recommended
+      - ref: palmimo.rail.voltage
+        requirement_level: recommended
+      - ref: palmimo.rail.threshold
+        requirement_level: recommended
+      - ref: palmimo.rail.samples
+        requirement_level: recommended
+      - ref: palmimo.motion.name
+        requirement_level: recommended

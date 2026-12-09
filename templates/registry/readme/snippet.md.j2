@@ -1,0 +1,30 @@
+{%- macro attrs(list) -%}
+{%- for a in list | sort(attribute="key") -%}`{{ a.key }}`{% if not loop.last %}, {% endif %}{%- endfor -%}
+{%- endmacro -%}
+{%- if kind == "spans" -%}
+| Span | When |
+| --- | --- |
+{%- for s in items | sort(attribute="type") %}
+| {% for t in s.name.templates %}`{{ t.pattern }}`{% if not loop.last %}, {% endif %}{% endfor %} | {{ s.brief }} |
+{%- endfor %}
+{%- elif kind == "events" -%}
+| Event | When |
+| --- | --- |
+{%- for e in items | sort(attribute="name") %}
+| `{{ e.name }}` | {{ e.brief }} |
+{%- endfor %}
+{%- elif kind == "span_events" -%}
+| Span event | When |
+| --- | --- |
+{%- for e in items | sort(attribute="name") %}
+| `{{ e.name }}` | {{ e.brief }} |
+{%- endfor %}
+{%- elif kind == "metrics" -%}
+| Metric | Type | Unit | Attributes | Value |
+| --- | --- | --- | --- | --- |
+{%- for m in items | sort(attribute="name") %}
+| `{{ m.name }}` | {{ m.instrument | capitalize }} | `{{ m.unit }}` | {{ attrs(m.attributes) }} | {{ m.brief }} |
+{%- endfor %}
+{%- else -%}
+{{ unknown_snippet_kind(kind) }}
+{%- endif -%}

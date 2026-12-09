@@ -1,0 +1,29 @@
+# One flat row per attribute and signal, so a change that `registry diff` does not show
+# (a type, an enum value, a unit, an attribute going required) is a one-line diff.
+templates:
+  - template: TYPES.md.j2
+    filter: |
+      def level: if . == null then "recommended"
+                 elif (. | type) == "string" then .
+                 else "conditionally_required" end;
+      def attr_list: (.attributes // [])
+        | map("\(.key) (\(.requirement_level | level))") | join(", ");
+      def enum_values: if (.type | type) == "object" then (.type.members | map(.value) | join(", ")) else "" end;
+      def rank: if . == "attribute" then 0 elif . == "span" then 1 elif . == "event" then 2
+                elif . == "span_event" then 3 elif . == "metric" then 4 else 5 end;
+      def event_kind: if .annotations.palmimo.signal == "span_event" then "span_event" else "event" end;
+      def row($kind; $name; $type; $unit; $values; $attributes; $span_kind):
+        {"kind": $kind, "name": $name, "type": $type, "unit": $unit, "values": $values, "attributes": $attributes,
+         "span_kind": $span_kind};
+
+      .registry as $r
+      | {"rows": (
+          ($r.attributes | map(row("attribute"; .key;
+              (if (.type | type) == "object" then "enum" else .type end); ""; enum_values; ""; "")))
+          + ($r.spans | map(row("span"; (.name.templates | map(.pattern) | join(" | ")); ""; ""; ""; attr_list; .kind)))
+          + ($r.events | map(row(event_kind; .name; ""; ""; ""; attr_list; "")))
+          + ($r.metrics | map(row("metric"; .name; .instrument; .unit; ""; attr_list; "")))
+          + ($r.attribute_groups | map(row("attribute_group"; .id; ""; ""; ""; attr_list; "")))
+        ) | sort_by([(.kind | rank), .name])}
+    application_mode: single
+    file_name: TYPES.md

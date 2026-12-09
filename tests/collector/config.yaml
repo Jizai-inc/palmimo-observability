@@ -1,0 +1,61 @@
+# The robot's default Collector pipeline (the Palmimo image ships it as
+# /usr/lib/palmimo/otelcol/config.yaml), with the output folder taken from
+# $PALMIMO_TELEMETRY_DIR so a test can point it at a temporary folder.
+extensions:
+  health_check:
+    endpoint: 127.0.0.1:13133
+
+receivers:
+  otlp:
+    protocols:
+      http:
+        endpoint: 127.0.0.1:4318
+
+processors:
+  memory_limiter:
+    check_interval: 1s
+    limit_mib: 96
+    spike_limit_mib: 24
+  resource_detection:
+    detectors: [system]
+    system:
+      hostname_sources: [os]
+    override: false
+  batch:
+    timeout: 5s
+
+exporters:
+  file/traces:
+    path: ${env:PALMIMO_TELEMETRY_DIR}/traces.jsonl
+    format: json
+    rotation: &rotation
+      max_megabytes: 32
+      max_backups: 8
+      max_days: 14
+  file/logs:
+    path: ${env:PALMIMO_TELEMETRY_DIR}/logs.jsonl
+    format: json
+    rotation: *rotation
+  file/metrics:
+    path: ${env:PALMIMO_TELEMETRY_DIR}/metrics.jsonl
+    format: json
+    rotation: *rotation
+
+service:
+  extensions: [health_check]
+  telemetry:
+    metrics:
+      level: none
+  pipelines:
+    traces:
+      receivers: [otlp]
+      processors: [memory_limiter, resource_detection, batch]
+      exporters: [file/traces]
+    logs:
+      receivers: [otlp]
+      processors: [memory_limiter, resource_detection, batch]
+      exporters: [file/logs]
+    metrics:
+      receivers: [otlp]
+      processors: [memory_limiter, resource_detection, batch]
+      exporters: [file/metrics]
