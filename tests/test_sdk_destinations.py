@@ -1,5 +1,6 @@
 """configure(to=...): LocalFiles, DeviceCollector, and both at once."""
 
+import json
 import logging
 import socket
 import threading
@@ -24,6 +25,7 @@ class _Receiver(ThreadingHTTPServer):
 
     def __init__(self) -> None:
         self.paths: list[str] = []
+        self.metric_bodies: list[dict[str, Any]] = []
         super().__init__(("127.0.0.1", 0), _Handler)
 
     @property
@@ -35,8 +37,10 @@ class _Handler(BaseHTTPRequestHandler):
     server: _Receiver
 
     def do_POST(self) -> None:
-        self.rfile.read(int(self.headers.get("Content-Length", 0)))
+        body = self.rfile.read(int(self.headers.get("Content-Length", 0)))
         self.server.paths.append(self.path)
+        if self.path == "/v1/metrics":
+            self.server.metric_bodies.append(json.loads(body))
         self.send_response(200)
         self.send_header("Content-Type", "application/json")
         self.end_headers()
@@ -78,6 +82,26 @@ def test_device_collector_sends_every_signal_to_the_collector(receiver: _Receive
     _record_one_of_each(telemetry)
     telemetry.shutdown()
     assert sorted(set(receiver.paths)) == ["/v1/logs", "/v1/metrics", "/v1/traces"]
+
+
+def test_device_collector_histogram_covers_one_interval_only(receiver: _Receiver) -> None:
+    telemetry = configure(service_name="t", to=DeviceCollector())
+    histogram = telemetry.meter_provider.get_meter("test").create_histogram("palmimo.test.spike")
+    histogram.record(900)
+    telemetry.meter_provider.force_flush()
+    histogram.record(5)
+    telemetry.shutdown()
+
+    points = [
+        point
+        for body in receiver.metric_bodies
+        for resource in body["resourceMetrics"]
+        for scope in resource["scopeMetrics"]
+        for metric in scope["metrics"]
+        if metric["name"] == "palmimo.test.spike"
+        for point in metric["histogram"]["dataPoints"]
+    ]
+    assert [(point["min"], point["max"]) for point in points] == [(900, 900), (5, 5)]
 
 
 def test_otlp_endpoint_env_vars_cannot_redirect_the_device_collector(

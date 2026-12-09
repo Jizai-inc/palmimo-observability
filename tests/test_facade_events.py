@@ -7,6 +7,7 @@ trips into the SDK's own trip log.
 
 import json
 import threading
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -19,7 +20,8 @@ from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanE
 from opentelemetry.trace import StatusCode
 from palmimo_sdk import MotionCancelled, NeckPitchDegrees, NeckThermalState, NeckYawDegrees, OverloadTrip, RailTrip
 
-from palmimo_observability import InstrumentedPalmimo, _throttle
+from palmimo_observability import InstrumentedPalmimo, _incident, _throttle
+from palmimo_observability.sdk import LocalFiles, configure
 
 from .fakes import FakeDriver
 
@@ -172,22 +174,44 @@ def test_neck_lock_changes(robot: InstrumentedPalmimo, log_exporter: InMemoryLog
     ]
 
 
+HEADER = {
+    "kind": "header",
+    "schema": "palmimo-incident/1",
+    "trigger": ["leg_1_yaw"],
+    "trigger_bits": {"leg_1_yaw": 0x24},
+    "truncated": False,
+}
+
+
+def fast_row(motion: str, currents: dict[str, int | None], volts: float = 7.4, tier: str = "fast") -> dict[str, Any]:
+    return {
+        "kind": "sample",
+        "tier": tier,
+        "motion": motion,
+        "axes": {name: {"current": value, "voltage": volts} for name, value in currents.items()},
+    }
+
+
+def write_dump(path: Path, rows: list[Any], header: dict[str, Any] = HEADER) -> Path:
+    path.write_text("".join(json.dumps(line) + "\n" for line in [header, *rows]))
+    return path
+
+
+def report_incident(robot: InstrumentedPalmimo, cached: Cached, path: Path) -> None:
+    robot.step()
+    cached.incident = path
+    robot.step()
+    robot._obs_flush(5000)  # the dump is read on a worker thread: flush waits for it
+
+
 def test_incident_reports_header_but_not_the_directory(
     robot: InstrumentedPalmimo, log_exporter: InMemoryLogRecordExporter, cached: Cached, tmp_path: Path
 ) -> None:
     incident = tmp_path / "private-user-dir" / "incident-20261130.jsonl"
     incident.parent.mkdir()
-    header = {
-        "kind": "header",
-        "schema": "palmimo-incident/1",
-        "trigger": ["leg_1_yaw"],
-        "trigger_bits": {"leg_1_yaw": 0x24},
-    }
-    incident.write_text(json.dumps(header | {"truncated": False}) + "\n" + json.dumps({"t": 0.0}) + "\n")
+    write_dump(incident, [{"t": 0.0}])
 
-    robot.step()
-    cached.incident = incident
-    robot.step()
+    report_incident(robot, cached, incident)
 
     (record,) = events(log_exporter, "palmimo.hardware.incident_recorded")
     assert attrs_of(record) == {
@@ -199,15 +223,181 @@ def test_incident_reports_header_but_not_the_directory(
     }
 
 
+def test_incident_summarizes_the_fast_rows_of_the_window(
+    robot: InstrumentedPalmimo, log_exporter: InMemoryLogRecordExporter, cached: Cached, tmp_path: Path
+) -> None:
+    rows = [
+        fast_row("idle", {"leg_1_yaw": 10, "leg_2_yaw": 10}),
+        fast_row("forward", {"leg_1_yaw": -100, "leg_2_yaw": 50}),
+        fast_row("forward", {"leg_1_yaw": -300, "leg_2_yaw": 100}, volts=7.0),  # |-300| + |100| = 400, the peak
+        fast_row("wave", {"leg_1_yaw": None, "leg_2_yaw": 900}),  # a missing axis: out of the total, not the maximum
+        fast_row("nod", {"leg_1_yaw": 20, "leg_2_yaw": 20}),
+        fast_row("ctx", {"leg_1_yaw": 5000, "leg_2_yaw": 5000}, volts=3.0, tier="context"),  # 1 Hz rows are left out
+    ]
+    header = HEADER | {"ts": "2026-12-01T10:00:00+00:00"}
+    report_incident(robot, cached, write_dump(tmp_path / "incident-a.jsonl", rows, header=header))
+
+    (record,) = events(log_exporter, "palmimo.hardware.incident_recorded")
+    summary = {k: v for k, v in attrs_of(record).items() if k.startswith(("palmimo.incident.", "palmimo.motion."))}
+    assert summary == {
+        "palmimo.incident.file": "incident-a.jsonl",
+        "palmimo.incident.schema": "palmimo-incident/1",
+        "palmimo.incident.trigger": ("leg_1_yaw",),
+        "palmimo.incident.truncated": False,
+        "palmimo.incident.current_total_max": 400,
+        "palmimo.incident.current_max": 900,
+        "palmimo.incident.current_max_motor": "leg_2_yaw",
+        "palmimo.incident.voltage_min": 7.0,
+        "palmimo.motion.name": "wave",  # the row of the largest single-axis current, which has no total
+        "palmimo.motion.previous": "forward",
+        "palmimo.incident.motion_next": "nod",
+    }
+    assert record.log_record.timestamp == 1_796_119_200_000_000_000  # the trigger's time, not when it was noticed
+
+
+@pytest.mark.parametrize(
+    "dump",
+    [
+        pytest.param(lambda p: p.write_text(json.dumps(HEADER) + "\nnot json\n"), id="damaged_row"),
+        pytest.param(
+            lambda p: write_dump(p, [{"kind": "sample", "tier": "fast", "motion": "x"}]), id="row_without_axes"
+        ),
+        pytest.param(lambda p: write_dump(p, [], header=HEADER | {"schema": "palmimo-incident/2"}), id="other_schema"),
+        pytest.param(lambda p: p.write_text("[]\n"), id="not_an_object"),
+        pytest.param(lambda p: p.write_text(""), id="empty"),
+    ],
+)
+def test_unreadable_dump_still_reports_the_event_without_a_summary(
+    robot: InstrumentedPalmimo, log_exporter: InMemoryLogRecordExporter, cached: Cached, tmp_path: Path, dump: Any
+) -> None:
+    path = tmp_path / "incident-b.jsonl"
+    dump(path)
+
+    report_incident(robot, cached, path)
+
+    (record,) = events(log_exporter, "palmimo.hardware.incident_recorded")
+    assert attrs_of(record)["palmimo.incident.file"] == "incident-b.jsonl"
+    assert not {k for k in attrs_of(record) if k.endswith(("current_max", "current_total_max", "voltage_min"))}
+
+
 def test_unreadable_incident_still_reports_the_file_name(
     robot: InstrumentedPalmimo, log_exporter: InMemoryLogRecordExporter, cached: Cached, tmp_path: Path
 ) -> None:
-    robot.step()
-    cached.incident = tmp_path / "incident-missing.jsonl"
-    robot.step()
+    report_incident(robot, cached, tmp_path / "incident-missing.jsonl")
 
     (record,) = events(log_exporter, "palmimo.hardware.incident_recorded")
     assert attrs_of(record) == {"palmimo.incident.file": "incident-missing.jsonl"}
+
+
+@pytest.mark.parametrize("operation", ["connect", "disconnect"])
+def test_dump_written_inside_connect_or_disconnect_is_exported_by_shutdown(
+    cached: Cached, tmp_path: Path, operation: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    dump = write_dump(tmp_path / "incident-c.jsonl", [])
+    read = _incident.read_dump
+
+    def slow_read(path: Path) -> _incident.Dump:
+        time.sleep(0.3)  # a slow disk: a worker thread would still be reading when the app shuts down
+        return read(path)
+
+    monkeypatch.setattr(_incident, "read_dump", slow_read)
+
+    class FlushingDriver(FakeDriver):
+        def connect(self) -> None:
+            super().connect()
+            if operation == "connect":
+                cached.incident = dump  # reset_for_connect() flushes the previous session's open window
+
+        def disconnect(self) -> None:
+            super().disconnect()
+            if operation == "disconnect":
+                cached.incident = dump  # disconnect() flushes an open window
+
+    telemetry = configure(service_name="t", to=LocalFiles(output_dir=tmp_path / "telemetry"), forward_loggers=())
+    robot = InstrumentedPalmimo(
+        driver=FlushingDriver(),
+        auto_wake=False,
+        handle_sigterm=False,
+        tracer_provider=telemetry.tracer_provider,
+        logger_provider=telemetry.logger_provider,
+    )
+    robot.step()  # a previous frame: the reference the dump is new against
+    robot.connect()
+    if operation == "disconnect":
+        robot.disconnect()
+    telemetry.shutdown()  # no flush of the library's own in between: this is the exit path of an app
+
+    exported = (tmp_path / "telemetry" / "logs.jsonl").read_text()
+    assert exported.count("incident-c.jsonl") == 1
+
+
+def test_dump_noticed_in_step_is_exported_by_shutdown_while_still_being_read(
+    cached: Cached, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    read = _incident.read_dump
+
+    def slow_read(path: Path) -> _incident.Dump:
+        time.sleep(0.3)  # a slow disk: the worker is still reading when the app shuts down
+        return read(path)
+
+    monkeypatch.setattr(_incident, "read_dump", slow_read)
+    telemetry = configure(service_name="t", to=LocalFiles(output_dir=tmp_path / "telemetry"))
+    robot = InstrumentedPalmimo(
+        handle_sigterm=False, tracer_provider=telemetry.tracer_provider, logger_provider=telemetry.logger_provider
+    )
+    robot.step()
+    cached.incident = write_dump(tmp_path / "incident-e.jsonl", [])
+    robot.step()  # notices the dump and starts reading it on a worker
+    robot.disconnect()
+    telemetry.shutdown()
+
+    assert (tmp_path / "telemetry" / "logs.jsonl").read_text().count("incident-e.jsonl") == 1
+
+
+def test_dump_is_reported_without_a_thread_when_none_can_start(
+    robot: InstrumentedPalmimo,
+    log_exporter: InMemoryLogRecordExporter,
+    cached: Cached,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def no_thread(self: threading.Thread) -> None:
+        raise RuntimeError("can't start new thread")
+
+    monkeypatch.setattr(threading.Thread, "start", no_thread)
+    robot.step()
+    cached.incident = write_dump(tmp_path / "incident-d.jsonl", [])
+    robot.step()
+
+    (record,) = events(log_exporter, "palmimo.hardware.incident_recorded")
+    assert attrs_of(record) == {"palmimo.incident.file": "incident-d.jsonl"}
+
+
+def test_dump_still_being_read_at_flush_is_reported_without_a_summary(
+    robot: InstrumentedPalmimo,
+    log_exporter: InMemoryLogRecordExporter,
+    cached: Cached,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    release = threading.Event()
+
+    def slow_read(path: Path) -> _incident.Dump:
+        release.wait(10)
+        return _incident.Dump({"palmimo.incident.schema": "palmimo-incident/1"}, None)
+
+    monkeypatch.setattr(_incident, "read_dump", slow_read)
+    try:
+        robot.step()
+        cached.incident = tmp_path / "incident-slow.jsonl"
+        robot.step()
+        robot._obs_flush(100)  # shutdown does not wait for a slow disk
+        (record,) = events(log_exporter, "palmimo.hardware.incident_recorded")
+        assert attrs_of(record) == {"palmimo.incident.file": "incident-slow.jsonl"}
+    finally:
+        release.set()
+    robot._obs_flush(5000)
+    assert len(events(log_exporter, "palmimo.hardware.incident_recorded")) == 1  # the late worker adds nothing
 
 
 # --- motion requests -------------------------------------------------------------

@@ -13,7 +13,17 @@ from collections.abc import Callable, Iterable, Sequence
 from typing import Any, Final, TypeVar
 
 from opentelemetry import _logs, metrics
-from palmimo_sdk import DynamixelDriver, HardwareErrorRead, ServoPositions, ServoTelemetry, describe_hardware_error
+from palmimo_sdk import (
+    SAFE_MAX_TICK,
+    SAFE_MIN_TICK,
+    DynamixelDriver,
+    HardwareErrorRead,
+    ServoPositions,
+    ServoTelemetry,
+    describe_hardware_error,
+    palmimo_motor_ids,
+)
+from palmimo_sdk.kinematics import NEUTRAL
 
 from . import _attributes as attrs
 from ._attributes import DriverEvent, ErrorType
@@ -48,11 +58,16 @@ class ServoDriverTelemetry:
         **kwargs: Any,
     ) -> None:
         ensure_configured(logger_provider, meter_provider)
+        self._obs_logger_provider = logger_provider  # None: the globals; the facade flushes these on exit
+        self._obs_meter_provider = meter_provider
         self._obs_logger = get_event_logger(logger_provider)
         self._obs_metrics = ServoMetrics(get_meter(meter_provider))
         self._obs_lock = threading.Lock()
         self._obs_bits: dict[str, int] = {}
         self._obs_silent: set[str] = set()
+        self._obs_goals: dict[str, int] = {}  # last goal written per motor, as the SDK's flight recorder keeps it
+        self._obs_unpowered: set[str] = set()  # torque switched off since connect(): their goals mean nothing
+        self._obs_motion: str | None = None
         self._obs_failure_throttle = Throttle(FAILURE_EVENT_MIN_INTERVAL_S)  # per operation
         self._obs_silence_throttle = Throttle(SILENCE_EVENT_MIN_INTERVAL_S)  # per motor
         super().__init__(*args, **kwargs)
@@ -61,6 +76,19 @@ class ServoDriverTelemetry:
     def connect(self) -> None:
         super().connect()  # type: ignore[misc]
         self._obs_reset()
+
+    # --- observed writes -----------------------------------------------------------
+    def write_positions(self, positions: dict[str, int]) -> None:
+        super().write_positions(positions)  # type: ignore[misc]
+        self._obs_remember_goals(positions)
+
+    def set_torque_enabled(self, enabled: bool, motors: Sequence[str] | None = None) -> None:
+        super().set_torque_enabled(enabled, motors)  # type: ignore[misc]
+        self._obs_torque_changed(enabled, motors)
+
+    def _obs_set_motion(self, motion: str | None) -> None:
+        """Name the motion the next frame's reads belong to (``None``: unknown). Set by the facade."""
+        self._obs_motion = motion
 
     # --- observed reads ------------------------------------------------------------
     def read_hardware_errors(self, motors: Sequence[str] | None = None) -> HardwareErrorRead:
@@ -71,7 +99,7 @@ class ServoDriverTelemetry:
 
     def read_telemetry(self, motors: Sequence[str] | None = None) -> ServoTelemetry:
         read = self._obs_call("read_telemetry", super().read_telemetry, motors)  # type: ignore[misc]
-        self._obs_metrics.record_telemetry(read)
+        self._obs_record_telemetry(read)
         self._obs_sweep("read_telemetry", read.silent, read.unreached, read.temperature)
         return read
 
@@ -91,10 +119,41 @@ class ServoDriverTelemetry:
             raise
 
     @never_raises
+    def _obs_remember_goals(self, positions: dict[str, int]) -> None:
+        # Same rule as the SDK's flight recorder: clamped to the safe range, unnamed motors at NEUTRAL.
+        # The SDK clamped (and warned) already; clamping again here stays quiet.
+        with self._obs_lock:
+            self._obs_goals = {
+                motor: max(SAFE_MIN_TICK, min(SAFE_MAX_TICK, positions.get(motor, NEUTRAL)))
+                for motor in palmimo_motor_ids()
+                if motor not in self._obs_unpowered
+            }
+
+    @never_raises
+    def _obs_torque_changed(self, enabled: bool, motors: Sequence[str] | None) -> None:
+        names = list(palmimo_motor_ids() if motors is None else motors)
+        with self._obs_lock:
+            if enabled:
+                self._obs_unpowered.difference_update(names)
+            else:
+                self._obs_unpowered.update(names)
+                for motor in names:
+                    self._obs_goals.pop(motor, None)
+
+    @never_raises
+    def _obs_record_telemetry(self, read: ServoTelemetry) -> None:
+        with self._obs_lock:
+            goals = self._obs_goals
+            latched = [motor for motor, bits in self._obs_bits.items() if bits]
+        self._obs_metrics.record_telemetry(read, goals, no_difference=latched, motion=self._obs_motion)
+
+    @never_raises
     def _obs_reset(self) -> None:
         with self._obs_lock:
             self._obs_bits.clear()
             self._obs_silent.clear()
+            self._obs_goals = {}
+            self._obs_unpowered.clear()
         self._obs_failure_throttle.clear()
         self._obs_silence_throttle.clear()
 

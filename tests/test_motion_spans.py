@@ -7,6 +7,7 @@ import subprocess
 import sys
 import textwrap
 from collections.abc import Callable
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -575,3 +576,38 @@ def test_sigterm_exports_metrics_before_the_periodic_interval(tmp_path, automati
     metric = records[0]["resourceMetrics"][0]["scopeMetrics"][0]["metrics"][0]
     assert metric["name"] == "palmimo.test.count"
     assert metric["sum"]["dataPoints"][0]["asInt"] in (7, "7")
+
+
+def test_sigterm_exports_the_metrics_of_the_facades_driver_given_its_own_provider(tmp_path) -> None:
+    code = f"""
+        import os, signal
+        from pathlib import Path
+        from palmimo_observability import InstrumentedPalmimo, ServoDriverTelemetry, sdk
+        from tests.fakes import FakeDriver
+
+        class Driver(ServoDriverTelemetry, FakeDriver):
+            pass
+
+        output = Path({str(tmp_path)!r})
+        telemetry = sdk.configure(to=sdk.LocalFiles(output_dir=output, metrics_export_interval_s=3600))  # not global
+        driver = Driver(meter_provider=telemetry.meter_provider, logger_provider=telemetry.logger_provider)
+        robot = InstrumentedPalmimo(
+            driver=driver,
+            auto_wake=False,
+            tracer_provider=telemetry.tracer_provider,
+            logger_provider=telemetry.logger_provider,
+        )
+        driver.connect()
+        driver.read_telemetry()
+        assert not (output / "metrics.jsonl").read_text()
+        os.kill(os.getpid(), signal.SIGTERM)
+    """
+    child = subprocess.run(
+        [sys.executable, "-c", textwrap.dedent(code)],
+        capture_output=True,
+        text=True,
+        timeout=30,
+        cwd=Path(__file__).resolve().parent.parent,
+    )
+    assert child.returncode == -signal.SIGTERM, child.stderr
+    assert "palmimo.servo.current" in (tmp_path / "metrics.jsonl").read_text()

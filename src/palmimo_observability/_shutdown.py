@@ -82,8 +82,13 @@ def _on_exit() -> None:
 
 
 def _on_sigterm(signum: int, _frame: object) -> None:
+    # The handler interrupts the main thread between bytecodes, possibly while it holds a lock the flush needs
+    # (a metric being recorded): flushing here would wait on itself. A thread waits for the lock instead,
+    # and the join bounds the wait.
+    worker = threading.Thread(target=_on_exit, name="palmimo-sigterm-flush", daemon=True)
     try:
-        _on_exit()
+        worker.start()
+        worker.join(SIGTERM_FLUSH_TIMEOUT_MS / 1000 + 0.5)
     finally:
         signal.signal(signum, signal.SIG_DFL)
         os.kill(os.getpid(), signum)  # die as SIGTERM would have, exit status included

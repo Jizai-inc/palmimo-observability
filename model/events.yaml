@@ -71,7 +71,7 @@ events:
       - ref: palmimo.neck.lock_active
         requirement_level: required
   - name: palmimo.hardware.incident_recorded
-    brief: The SDK writes an incident file
+    brief: "The SDK writes an incident file. Motion name, previous and next describe the fast row of the largest single-axis current, in the dump's lower-case motion names."
     stability: development
     requirement_level: recommended
     annotations:
@@ -86,6 +86,20 @@ events:
       - ref: palmimo.hardware.error_names
         requirement_level: recommended
       - ref: palmimo.incident.truncated
+        requirement_level: recommended
+      - ref: palmimo.incident.current_total_max
+        requirement_level: recommended
+      - ref: palmimo.incident.current_max
+        requirement_level: recommended
+      - ref: palmimo.incident.current_max_motor
+        requirement_level: recommended
+      - ref: palmimo.incident.voltage_min
+        requirement_level: recommended
+      - ref: palmimo.motion.name
+        requirement_level: recommended
+      - ref: palmimo.motion.previous
+        requirement_level: recommended
+      - ref: palmimo.incident.motion_next
         requirement_level: recommended
   - name: palmimo.hardware.connection_changed
     brief: The robot connects, fails to connect or disconnects

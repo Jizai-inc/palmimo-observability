@@ -35,6 +35,13 @@ def bus(logger_provider: LoggerProvider, meter_provider: MeterProvider) -> Meter
     return driver
 
 
+@pytest.fixture
+def clock(bus: MeteredDriver) -> list[float]:
+    now = [1000.0]
+    bus._obs_metrics._clock = lambda: now[0]
+    return now
+
+
 def collect(reader: InMemoryMetricReader) -> dict[str, dict[tuple, Any]]:
     """One collection (= one export interval): metric name -> {sorted attribute items: data point}."""
     data = reader.get_metrics_data()
@@ -79,9 +86,10 @@ def test_telemetry_read_sets_gauges_and_records_current_magnitude(
 
 
 def test_gauge_keeps_the_last_value_and_histogram_covers_each_interval_only(
-    bus: MeteredDriver, metric_reader: InMemoryMetricReader
+    bus: MeteredDriver, metric_reader: InMemoryMetricReader, clock: list[float]
 ) -> None:
     for amps in (100, 900, 50):  # a spike between exports
+        clock[0] += 1.0
         bus.next_read = ServoTelemetry(current={"leg_1_yaw": amps}, temperature={"leg_1_yaw": 40 + amps // 100})
         bus.read_telemetry(["leg_1_yaw"])
 
@@ -96,12 +104,130 @@ def test_gauge_keeps_the_last_value_and_histogram_covers_each_interval_only(
     assert second["hw.temperature"][servo("leg_1_yaw")].value == 40
 
 
+def test_gauges_are_set_once_a_second_per_motor_and_histograms_every_read(
+    bus: MeteredDriver, metric_reader: InMemoryMetricReader, clock: list[float]
+) -> None:
+    def read(at: float, **celsius: int) -> dict[str, Any]:
+        clock[0] = 2000.0 + at
+        bus.next_read = ServoTelemetry(
+            current=dict.fromkeys(celsius, 10), voltage=dict.fromkeys(celsius, 7.4), temperature=celsius
+        )
+        bus.read_telemetry(list(celsius))
+        return collect(metric_reader)
+
+    read(0.0, leg_1_yaw=40)
+    at_half = read(0.5, leg_1_yaw=41, leg_2_yaw=50)  # leg_1_yaw was set 0.5 s ago; leg_2_yaw never
+    at_one = read(1.0, leg_1_yaw=42)
+
+    temperature = at_half["hw.temperature"]
+    assert (temperature[servo("leg_1_yaw")].value, temperature[servo("leg_2_yaw")].value) == (40, 50)
+    assert at_one["hw.temperature"][servo("leg_1_yaw")].value == 42
+    assert at_one["palmimo.servo.current"][servo("leg_1_yaw")].count == 1  # histograms are delta, one read each time
+
+
+@pytest.mark.parametrize(
+    ("goal", "measured", "position_deg", "goal_deg"),
+    [(2248, 2148, 8.7890625, 17.578125), (1848, 1948, -8.7890625, -17.578125)],
+)
+def test_position_gauges_and_voltage_histogram_carry_degrees_and_volts(
+    bus: MeteredDriver,
+    metric_reader: InMemoryMetricReader,
+    goal: int,
+    measured: int,
+    position_deg: float,
+    goal_deg: float,
+) -> None:
+    bus.write_positions({"leg_1_yaw": goal})
+    bus.positions["leg_1_yaw"] = measured
+    before_read = collect(metric_reader)
+    bus.next_read = ServoTelemetry(position={"leg_1_yaw": measured}, voltage={"leg_1_yaw": 7.4})
+    bus.read_telemetry(["leg_1_yaw"])
+
+    data = collect(metric_reader)
+    assert "palmimo.servo.goal_position" not in before_read  # set when the measurement arrives, not when written
+    assert data["palmimo.servo.position"][servo("leg_1_yaw")].value == position_deg
+    assert data["palmimo.servo.goal_position"][servo("leg_1_yaw")].value == goal_deg
+    assert data["palmimo.servo.voltage"][servo("leg_1_yaw")].sum == 7.4
+
+
 def test_motor_missing_from_a_read_gets_no_value(bus: MeteredDriver, metric_reader: InMemoryMetricReader) -> None:
     bus.silent = ("leg_4_yaw",)
     bus.read_telemetry()
 
     motors = {dict(k)["hw.id"] for k in points(metric_reader, "hw.temperature")}
     assert motors == set(ALL_MOTORS) - {"leg_4_yaw"}
+
+
+# --- position difference --------------------------------------------------------------
+
+
+def difference(recorded: dict[tuple, Any], motor: str = "leg_1_yaw") -> dict[str, Any]:
+    """direction -> data point of palmimo.servo.position_difference for one motor."""
+    return {
+        dict(key)["palmimo.servo.direction"]: point for key, point in recorded.items() if dict(key)["hw.id"] == motor
+    }
+
+
+@pytest.mark.parametrize(
+    ("goal", "measured", "direction", "degrees"),
+    [(2148, 2048, "positive", 8.7890625), (2048, 2148, "negative", 8.7890625), (2048, 2048, "positive", 0.0)],
+)
+def test_position_difference_is_recorded_with_its_direction(
+    bus: MeteredDriver, metric_reader: InMemoryMetricReader, goal: int, measured: int, direction: str, degrees: float
+) -> None:
+    bus.write_positions({"leg_1_yaw": goal})
+    bus.positions["leg_1_yaw"] = measured
+    bus.read_telemetry(["leg_1_yaw"])
+
+    recorded = difference(points(metric_reader, "palmimo.servo.position_difference"))
+    assert list(recorded) == [direction]
+    assert recorded[direction].sum == degrees
+
+
+def test_goal_is_clamped_and_unnamed_motors_are_held_at_neutral(
+    bus: MeteredDriver, metric_reader: InMemoryMetricReader
+) -> None:
+    bus.write_positions({"leg_1_yaw": 100})  # below the safe range
+    bus.positions.update({"leg_1_yaw": 300, "leg_2_yaw": 2148})
+    bus.read_telemetry(["leg_1_yaw", "leg_2_yaw"])
+
+    recorded = points(metric_reader, "palmimo.servo.position_difference")
+    assert difference(recorded, "leg_1_yaw")["negative"].sum == 8.7890625
+    assert difference(recorded, "leg_2_yaw")["negative"].sum == 8.7890625
+
+
+@pytest.mark.parametrize(
+    ("cause", "others_recorded"), [("torque_off", True), ("torque_off_all", False), ("error_bits", True)]
+)
+def test_no_difference_for_a_motor_without_torque_or_with_a_hardware_error(
+    bus: MeteredDriver, metric_reader: InMemoryMetricReader, cause: str, others_recorded: bool
+) -> None:
+    bus.write_positions({"leg_1_yaw": 2148})
+    if cause == "torque_off":
+        bus.set_torque_enabled(False, ["leg_1_yaw"])
+    elif cause == "torque_off_all":
+        bus.set_torque_enabled(False)
+    else:
+        bus.bits = {"leg_1_yaw": 0x20}
+        bus.read_hardware_errors()
+    bus.write_positions({"leg_1_yaw": 2148})  # a later frame must not bring the goal back
+    bus.read_telemetry(["leg_1_yaw", "leg_2_yaw"])
+
+    recorded = points(metric_reader, "palmimo.servo.position_difference")
+    assert difference(recorded) == {}
+    assert bool(difference(recorded, "leg_2_yaw")) is others_recorded
+
+
+def test_motion_name_is_attached_only_when_the_facade_provides_it(
+    bus: MeteredDriver, metric_reader: InMemoryMetricReader
+) -> None:
+    bus.write_positions({"leg_1_yaw": 2148})
+    bus.read_telemetry(["leg_1_yaw"])
+    bus._obs_set_motion("forward")
+    bus.read_telemetry(["leg_1_yaw"])
+
+    recorded = points(metric_reader, "palmimo.servo.position_difference")
+    assert {dict(key).get("palmimo.motion.name") for key in recorded} == {None, "forward"}
 
 
 # --- hw.errors ----------------------------------------------------------------------

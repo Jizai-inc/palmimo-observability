@@ -27,7 +27,7 @@ metrics:
       - ref: hw.type
         requirement_level: required
   - name: palmimo.servo.current
-    brief: Present current magnitude, in the servo's raw units (the overload guard's scale)
+    brief: Present current magnitude per export interval, in the servo's raw units (the overload guard's scale)
     instrument: histogram
     unit: "{raw}"
     stability: development
@@ -39,6 +39,62 @@ metrics:
         requirement_level: required
       - ref: hw.type
         requirement_level: required
+  - name: palmimo.servo.voltage
+    brief: Input voltage per export interval, in V. The hw.voltage gauge reports the last reading.
+    instrument: histogram
+    unit: V
+    stability: development
+    requirement_level: recommended
+    annotations:
+      python: {name: SERVO_VOLTAGE, member_of: Metric}
+    attributes:
+      - ref: hw.id
+        requirement_level: required
+      - ref: hw.type
+        requirement_level: required
+  - name: palmimo.servo.position
+    brief: "Measured position, in degrees from the servo's neutral tick: (tick - 2048) * 360 / 4096. The servo's own coordinates: the sign of a joint's direction differs between left and right legs. The last reading, kept after reads stop (disconnect, torque off, a silent servo)."
+    instrument: gauge
+    unit: deg
+    stability: development
+    requirement_level: recommended
+    annotations:
+      python: {name: SERVO_POSITION, member_of: Metric}
+    attributes:
+      - ref: hw.id
+        requirement_level: required
+      - ref: hw.type
+        requirement_level: required
+  - name: palmimo.servo.goal_position
+    brief: "Goal position, in degrees from the servo's neutral tick, same coordinates as palmimo.servo.position. The value the driver was last told to write (clamped to the safe range; before a wave arm's smoothing filter), set at the time of the measured reading. The last reading, kept after reads stop (disconnect, torque off, a silent servo)."
+    instrument: gauge
+    unit: deg
+    stability: development
+    requirement_level: recommended
+    annotations:
+      python: {name: SERVO_GOAL_POSITION, member_of: Metric}
+    attributes:
+      - ref: hw.id
+        requirement_level: required
+      - ref: hw.type
+        requirement_level: required
+  - name: palmimo.servo.position_difference
+    brief: "Magnitude of goal minus measured position per export interval, in degrees: a stuck or lagging joint. Not recorded for a servo whose torque is off or that reports a hardware error. Large on an axis whose gain was lowered (after an overload guard's soft return, or a failed cleanup after limp)."
+    instrument: histogram
+    unit: deg
+    stability: development
+    requirement_level: recommended
+    annotations:
+      python: {name: SERVO_POSITION_DIFFERENCE, member_of: Metric}
+    attributes:
+      - ref: hw.id
+        requirement_level: required
+      - ref: hw.type
+        requirement_level: required
+      - ref: palmimo.servo.direction
+        requirement_level: required
+      - ref: palmimo.motion.name
+        requirement_level: recommended
   - name: palmimo.driver.read_failures
     brief: Failed servo bus reads, every one (the event is rate-limited, the counter is not)
     instrument: counter

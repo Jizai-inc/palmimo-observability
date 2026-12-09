@@ -1,16 +1,20 @@
 """Step 5a: servo events from the driver, observed without extra bus reads."""
 
 from collections import Counter
+from pathlib import Path
 from typing import Any
 
 import pytest
 from opentelemetry.sdk._logs import LoggerProvider, ReadableLogRecord
 from opentelemetry.sdk._logs.export import InMemoryLogRecordExporter
+from opentelemetry.sdk.metrics import MeterProvider
 from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 from palmimo_sdk import DynamixelDriver, HardwareErrorRead
+from palmimo_sdk._flight_recorder import AxisSample, ServoFlightRecorder  # no public way to write a dump
 
 from palmimo_observability import InstrumentedDynamixelDriver, InstrumentedPalmimo, ServoDriverTelemetry, _throttle
+from palmimo_observability._incident import read_dump
 
 from .fakes import ScriptedDriver
 
@@ -250,6 +254,27 @@ def test_no_extra_driver_calls_during_a_motion(
     assert plain["read_telemetry"] > 0 and plain["read_hardware_errors"] > 0
 
 
+def test_position_difference_names_the_motion_the_facade_is_running(
+    tracer_provider: TracerProvider, logger_provider: LoggerProvider, meter_provider: MeterProvider, metric_reader
+) -> None:
+    driver = InstrumentedScriptedDriver(logger_provider=logger_provider, meter_provider=meter_provider)
+    robot = fast_robot(driver, tracer_provider, logger_provider)
+    robot.connect()
+    robot.forward()
+    robot.step_n(120)
+
+    data = metric_reader.get_metrics_data()
+    names = {
+        dict(point.attributes).get("palmimo.motion.name")
+        for resource in data.resource_metrics
+        for scope in resource.scope_metrics
+        for metric in scope.metrics
+        if metric.name == "palmimo.servo.position_difference"
+        for point in metric.data.data_points
+    }
+    assert names == {"forward"}
+
+
 def test_driver_events_join_the_motion_span(
     tracer_provider: TracerProvider,
     logger_provider: LoggerProvider,
@@ -288,3 +313,29 @@ def test_instrumented_dynamixel_driver_wraps_the_real_methods(
     )
     (record,) = events(log_exporter, "palmimo.hardware.error_detected")
     assert attrs_of(record)["palmimo.hardware.error_names"] == ("InputVoltage",)
+
+
+def test_incident_dump_by_the_sdks_own_recorder_is_summarized(tmp_path: Path) -> None:
+    clock = {"t": 0.0}
+    recorder = ServoFlightRecorder(tmp_path, clock=lambda: clock["t"], post_s=0.1, post_max_s=0.2)
+    recorder.observe_hardware_errors(0.0, HardwareErrorRead(errors={"leg_1_yaw": 0}), "forward")  # baseline
+    for step, (current, motion) in enumerate([(100, "forward"), (-700, "forward"), (300, "wave")], start=1):
+        axes = {
+            "leg_1_yaw": AxisSample(current=current, position=2048, goal=2048, temperature=40, voltage=7.2),
+            "leg_2_yaw": AxisSample(current=50, position=2048, goal=2048, temperature=40, voltage=7.4),
+        }
+        recorder.capture_fast(step / 30, motion, axes)
+    recorder.observe_hardware_errors(0.1, HardwareErrorRead(errors={"leg_1_yaw": 0x20}), "wave")
+    clock["t"] = 0.5
+    path = recorder.flush()
+    assert path is not None
+
+    dump = read_dump(path)
+
+    assert dump.attributes["palmimo.incident.current_max"] == 700
+    assert dump.attributes["palmimo.incident.current_max_motor"] == "leg_1_yaw"
+    assert dump.attributes["palmimo.incident.current_total_max"] == 750
+    assert dump.attributes["palmimo.incident.voltage_min"] == 7.2
+    assert dump.attributes["palmimo.motion.name"] == "forward"
+    assert dump.attributes["palmimo.incident.motion_next"] == "wave"
+    assert dump.timestamp_ns is not None

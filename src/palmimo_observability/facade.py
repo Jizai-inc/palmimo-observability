@@ -8,7 +8,7 @@ import time
 from collections.abc import Callable, Iterable, Iterator
 from typing import Any, Final
 
-from opentelemetry import _logs, trace
+from opentelemetry import _logs, metrics, trace
 from opentelemetry.trace import Span
 from palmimo_sdk import MotionCancelled, NeckPitchDegrees, NeckYawDegrees, Palmimo
 
@@ -23,6 +23,7 @@ from ._run_failures import RunFailures
 from ._safety import never_raises
 from ._spans import isolated_span, record_outcome
 from ._throttle import Throttle
+from .driver import ServoDriverTelemetry
 
 __all__ = ["TRACED_METHODS", "InstrumentedPalmimo"]
 
@@ -172,6 +173,8 @@ class InstrumentedPalmimo(Palmimo):
     @never_raises
     def _obs_before_frame(self) -> None:
         self._obs_motions.before_frame(self.motion, self.is_connected)
+        if isinstance(self.driver, ServoDriverTelemetry):
+            self.driver._obs_set_motion(self.motion)  # the reads this frame's guards make belong to it
 
     @never_raises
     def _obs_after_frame(self, trip: str | None) -> None:
@@ -198,15 +201,24 @@ class InstrumentedPalmimo(Palmimo):
 
     @never_raises
     def _obs_flush(self, timeout_millis: int) -> None:
-        tracer_provider = self._obs_tracer_provider or trace.get_tracer_provider()
-        logger_provider = self._obs_logger_provider or _logs.get_logger_provider()
         deadline = time.monotonic() + timeout_millis / 1000
-        for provider in (tracer_provider, logger_provider):
+        self._obs_observer.drain_incidents(timeout_millis / 1000)  # their events must be in the logs before the flush
+        providers: list[Any] = [
+            self._obs_tracer_provider or trace.get_tracer_provider(),
+            self._obs_logger_provider or _logs.get_logger_provider(),
+        ]
+        driver = self.driver
+        if isinstance(driver, ServoDriverTelemetry):  # its metrics and events may go to providers of its own
+            providers.append(driver._obs_logger_provider or _logs.get_logger_provider())
+            providers.append(driver._obs_meter_provider or metrics.get_meter_provider())
+        flushed: set[int] = set()
+        for provider in providers:
             remaining_millis = max(0, int((deadline - time.monotonic()) * 1000))
             if not remaining_millis:
                 break
             force_flush = getattr(provider, "force_flush", None)  # the API's no-op providers have none
-            if callable(force_flush):
+            if id(provider) not in flushed and callable(force_flush):
+                flushed.add(id(provider))
                 force_flush(remaining_millis)
 
     @never_raises
@@ -236,9 +248,13 @@ class InstrumentedPalmimo(Palmimo):
             # Snapshot now, not on the next frame: connect()'s wake glide never calls step(), so the
             # next frame is already inside the first motion, after its start and the thermal guard's
             # first reading. Trips from an earlier session land in the baseline and stay quiet.
+            self._obs_observer.catch_up_incident(self)  # connect() flushes the previous session's open window
             self._obs_observer.baseline(self)
             state, severity = ("failed", Severity.ERROR) if error_type else ("connected", Severity.INFO)
-        elif method_name == "disconnect" and error_type is None:
+        elif method_name == "disconnect":
+            self._obs_observer.catch_up_incident(self)  # disconnect() flushes an open window, even when it fails
+            if error_type is not None:
+                return
             state, severity = "disconnected", Severity.INFO
         else:
             return

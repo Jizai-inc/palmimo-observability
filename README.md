@@ -209,7 +209,7 @@ configure(service_name="my-robot-app", to=[DeviceCollector(), LocalFiles()])  # 
 
 `DeviceCollector` has no address option, and `OTEL_EXPORTER_OTLP_*_ENDPOINT` cannot redirect it: an app only says that it sends to the robot's Collector. If the Collector is down, each batch is retried for up to 2 seconds and then dropped. The robot keeps running, and `shutdown()` still returns promptly. DeviceCollector export failures log at WARNING once per process, then at DEBUG across all signals and destinations. Exporters created by your application are unaffected.
 
-`LocalFiles` writes histograms as deltas, so each line's min / max cover one interval. `DeviceCollector` sends cumulative values, which most backends behind a Collector expect.
+Both destinations send histograms as deltas, so each data point's min / max cover one export interval (`DeviceCollector`: 15 seconds, `LocalFiles`: 60). Counters and gauges are cumulative; a gauge keeps reporting its last value. A reader of your own needs the histogram delta preference too (`preferred_temporality={Histogram: AggregationTemporality.DELTA}`), or min / max cover the whole run.
 
 | `configure()` option | Default | Description |
 | --- | --- | --- |
@@ -329,7 +329,7 @@ Each span has `palmimo.outcome`, for example `completed`, `failed` or `cancelled
 | `palmimo.hardware.communication_failed` | A servo bus read raises, or its request reaches no servo (`error.type` `unreached`, as with a loose cable); at most once every 5 seconds per read operation |
 | `palmimo.hardware.connection_changed` | The robot connects, fails to connect or disconnects |
 | `palmimo.hardware.error_detected` | A servo's error bits change |
-| `palmimo.hardware.incident_recorded` | The SDK writes an incident file |
+| `palmimo.hardware.incident_recorded` | The SDK writes an incident file. Motion name, previous and next describe the fast row of the largest single-axis current, in the dump's lower-case motion names. |
 | `palmimo.hardware.limp_changed` | A `limp()` block starts or ends |
 | `palmimo.hardware.motor_silent` | A servo stops answering (at most once every 5 seconds per servo; `palmimo.driver.silence_count` counts how often it went silent since the last event) |
 | `palmimo.hardware.neck_lock_changed` | The neck lock engages or releases |
@@ -364,16 +364,22 @@ Driver events from a frame join that frame's motion span.
 | `hw.temperature` | Gauge | `Cel` | `hw.id`, `hw.type` | Temperature in °C |
 | `hw.voltage` | Gauge | `V` | `hw.id`, `hw.type` | Input voltage in V |
 | `palmimo.driver.read_failures` | Counter | `{failure}` | `error.type`, `palmimo.driver.operation` | Failed servo bus reads, every one (the event is rate-limited, the counter is not) |
-| `palmimo.servo.current` | Histogram | `{raw}` | `hw.id`, `hw.type` | Present current magnitude, in the servo's raw units (the overload guard's scale) |
+| `palmimo.servo.current` | Histogram | `{raw}` | `hw.id`, `hw.type` | Present current magnitude per export interval, in the servo's raw units (the overload guard's scale) |
+| `palmimo.servo.goal_position` | Gauge | `deg` | `hw.id`, `hw.type` | Goal position, in degrees from the servo's neutral tick, same coordinates as palmimo.servo.position. The value the driver was last told to write (clamped to the safe range; before a wave arm's smoothing filter), set at the time of the measured reading. The last reading, kept after reads stop (disconnect, torque off, a silent servo). |
+| `palmimo.servo.position` | Gauge | `deg` | `hw.id`, `hw.type` | Measured position, in degrees from the servo's neutral tick: (tick - 2048) * 360 / 4096. The servo's own coordinates: the sign of a joint's direction differs between left and right legs. The last reading, kept after reads stop (disconnect, torque off, a silent servo). |
+| `palmimo.servo.position_difference` | Histogram | `deg` | `hw.id`, `hw.type`, `palmimo.motion.name`, `palmimo.servo.direction` | Magnitude of goal minus measured position per export interval, in degrees: a stuck or lagging joint. Not recorded for a servo whose torque is off or that reports a hardware error. Large on an axis whose gain was lowered (after an overload guard's soft return, or a failed cleanup after limp). |
+| `palmimo.servo.voltage` | Histogram | `V` | `hw.id`, `hw.type` | Input voltage per export interval, in V. The hw.voltage gauge reports the last reading. |
 <!-- endweaver -->
 
-Values come from the reads the SDK's safety guards already make, and only while `step()` runs. When the robot is idle, gauges keep reporting the last reading. With `LocalFiles`, each `palmimo.servo.current` line covers its own export interval (60 seconds by default), so its `max` shows spikes between exports. With `DeviceCollector` it is cumulative since the app started. A servo that did not answer a read gets no value.
+Values come from the reads the SDK's safety guards already make, and only while `step()` runs. When the robot is idle, gauges keep reporting the last reading. With `LocalFiles`, each `palmimo.servo.current` line covers its own export interval (60 seconds by default), so its `max` shows spikes between exports. With `DeviceCollector` each histogram data point covers its 15-second interval. A servo that has never answered has no value; once it has, its gauges keep the last value after a disconnect, torque off or silence, and each gauge is set at most once per second per servo (histograms record every read). `palmimo.hardware.incident_recorded` carries the trigger's time from the dump header, while its trace is the operation that noticed the dump. On SIGTERM, `InstrumentedPalmimo` also flushes the providers of its `InstrumentedDynamixelDriver`; a driver instrumented without the facade is not flushed on SIGTERM.
+
+`configure()` also sends the WARNING and above records of the loggers named in `forward_loggers` (default `("palmimo_sdk",)`; children included) as logs without an event name. Your own loggers are not sent unless you name them, because their messages can hold what a user said or showed: `configure(forward_loggers=("palmimo_sdk", "my_app.camera"))`. WARNING records with the same logger and format string are sent at most once every 4 seconds; ERROR and above, the first three, then one a second; the next record sent carries `palmimo.sdk.suppressed_logs`, the number dropped. The body is the formatted message with directories cut (a path keeps its last component, a URL its host and last component; a directory name may hold spaces, the last component is cut at its first space), and file locations are file names only. A logged exception adds `exception.type`, `exception.message` and `exception.stacktrace` (Python's standard traceback text, no variable values, paths shortened to `palmimo_sdk/robot.py` for installed packages and to the file name elsewhere). `Telemetry.shutdown()` stops it, a later `configure()` takes it over, and `configure(forward_loggers=())` sends none.
 
 ## Privacy
 
 Never recorded automatically:
 
-- Exception messages and stack traces (only the exception class name)
+- Exception messages and stack traces of spans and events (only the exception class name); the exception message and traceback of a log record from a logger named in `configure(forward_loggers=...)` are sent, with paths cut (see above), until you stop it with `forward_loggers=()`
 - Tool arguments and results
 - Function arguments and return values
 - Spoken text and file contents (only an incident file's name)

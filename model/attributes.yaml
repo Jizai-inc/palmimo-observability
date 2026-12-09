@@ -6,6 +6,11 @@ attributes:
     brief: Version of the installed palmimo-sdk package.
     stability: development
 
+  - key: palmimo.sdk.suppressed_logs
+    type: int
+    brief: Log records of the same logger and format that were not sent since the last one that was (at most one every 5 seconds).
+    stability: development
+
   # --- Spans ----------------------------------------------------------------
   - key: palmimo.outcome
     type:
@@ -54,6 +59,15 @@ attributes:
     type: boolean
     brief: Whether the servo bus is connected.
     stability: development
+  - key: palmimo.servo.direction
+    type:
+      members:
+        - {id: positive, value: positive, brief: The goal position is above the measured position (a difference of 0 counts here)., stability: development, annotations: {python: {name: POSITIVE}}}
+        - {id: negative, value: negative, brief: The goal position is below the measured position., stability: development, annotations: {python: {name: NEGATIVE}}}
+    brief: Sign of goal minus measured position, in the servo's own coordinates.
+    stability: development
+    annotations:
+      python: {enum: ServoDirection}
   - key: palmimo.tool.long_running
     type: boolean
     brief: The tool is long running.
@@ -123,6 +137,26 @@ attributes:
   - key: palmimo.incident.trigger
     type: string[]
     brief: Servos that triggered the incident.
+    stability: development
+  - key: palmimo.incident.current_total_max
+    type: int
+    brief: "Largest sum of the leg axes' |present current| (raw) in one fast row, among rows where every leg axis has a current. Leg axes only (the fast rows are the leg sweep). Over the dump's whole window: about 8 s in all, from about 6 s before the trigger to post_s after it. The trigger is a 1 Hz error read, so the peak is usually before it."
+    stability: development
+  - key: palmimo.incident.current_max
+    type: int
+    brief: "Largest |present current| (raw) of one axis in any fast row. Leg axes only (the fast rows are the leg sweep). Over the dump's whole window: about 8 s in all, from about 6 s before the trigger to post_s after it. The trigger is a 1 Hz error read, so the peak is usually before it."
+    stability: development
+  - key: palmimo.incident.current_max_motor
+    type: string
+    brief: Name of the axis that has palmimo.incident.current_max.
+    stability: development
+  - key: palmimo.incident.voltage_min
+    type: double
+    brief: "Lowest input voltage in V of any axis in any fast row. Leg axes only (the fast rows are the leg sweep). Over the dump's whole window: about 8 s in all, from about 6 s before the trigger to post_s after it. The trigger is a 1 Hz error read, so the peak is usually before it."
+    stability: development
+  - key: palmimo.incident.motion_next
+    type: string
+    brief: Motion of the first fast row after the row of the largest single-axis current that has another motion. Absent when there is none.
     stability: development
   - key: palmimo.incident.truncated
     type: boolean

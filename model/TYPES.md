@@ -19,10 +19,15 @@ One row per name. Pull request comments show the change in this file, because `w
 | attribute | `palmimo.hardware.error_bits.previous` |  | int |  |  |  |
 | attribute | `palmimo.hardware.error_names` |  | string[] |  |  |  |
 | attribute | `palmimo.hardware.preexisting` |  | boolean |  |  |  |
+| attribute | `palmimo.incident.current_max` |  | int |  |  |  |
+| attribute | `palmimo.incident.current_max_motor` |  | string |  |  |  |
+| attribute | `palmimo.incident.current_total_max` |  | int |  |  |  |
 | attribute | `palmimo.incident.file` |  | string |  |  |  |
+| attribute | `palmimo.incident.motion_next` |  | string |  |  |  |
 | attribute | `palmimo.incident.schema` |  | string |  |  |  |
 | attribute | `palmimo.incident.trigger` |  | string[] |  |  |  |
 | attribute | `palmimo.incident.truncated` |  | boolean |  |  |  |
+| attribute | `palmimo.incident.voltage_min` |  | double |  |  |  |
 | attribute | `palmimo.joints` |  | string[] |  |  |  |
 | attribute | `palmimo.limp.active` |  | boolean |  |  |  |
 | attribute | `palmimo.motion.failure_count` |  | int |  |  |  |
@@ -42,8 +47,10 @@ One row per name. Pull request comments show the change in this file, because `w
 | attribute | `palmimo.rail.samples` |  | int |  |  |  |
 | attribute | `palmimo.rail.threshold` |  | double |  |  |  |
 | attribute | `palmimo.rail.voltage` |  | double |  |  |  |
+| attribute | `palmimo.sdk.suppressed_logs` |  | int |  |  |  |
 | attribute | `palmimo.sdk.version` |  | string |  |  |  |
 | attribute | `palmimo.servo.bus_connected` |  | boolean |  |  |  |
+| attribute | `palmimo.servo.direction` |  | enum |  | positive, negative |  |
 | attribute | `palmimo.state.previous` |  | string |  |  |  |
 | attribute | `palmimo.tool.drives_servos` |  | boolean |  |  |  |
 | attribute | `palmimo.tool.long_running` |  | boolean |  |  |  |
@@ -55,7 +62,7 @@ One row per name. Pull request comments show the change in this file, because `w
 | event | `palmimo.hardware.communication_failed` |  |  |  |  | error.type (required), palmimo.driver.failure_count (required), palmimo.driver.operation (required) |
 | event | `palmimo.hardware.connection_changed` |  |  |  |  | error.type (recommended), palmimo.connection.state (required) |
 | event | `palmimo.hardware.error_detected` |  |  |  |  | hw.id (required), hw.type (required), palmimo.hardware.error_bits (required), palmimo.hardware.error_bits.previous (recommended), palmimo.hardware.error_names (recommended), palmimo.hardware.preexisting (recommended) |
-| event | `palmimo.hardware.incident_recorded` |  |  |  |  | palmimo.hardware.error_names (recommended), palmimo.incident.file (required), palmimo.incident.schema (recommended), palmimo.incident.trigger (recommended), palmimo.incident.truncated (recommended) |
+| event | `palmimo.hardware.incident_recorded` |  |  |  |  | palmimo.hardware.error_names (recommended), palmimo.incident.current_max (recommended), palmimo.incident.current_max_motor (recommended), palmimo.incident.current_total_max (recommended), palmimo.incident.file (required), palmimo.incident.motion_next (recommended), palmimo.incident.schema (recommended), palmimo.incident.trigger (recommended), palmimo.incident.truncated (recommended), palmimo.incident.voltage_min (recommended), palmimo.motion.name (recommended), palmimo.motion.previous (recommended) |
 | event | `palmimo.hardware.limp_changed` |  |  |  |  | palmimo.joints (required), palmimo.limp.active (required) |
 | event | `palmimo.hardware.motor_silent` |  |  |  |  | hw.id (required), hw.type (required), palmimo.driver.operation (required), palmimo.driver.silence_count (required) |
 | event | `palmimo.hardware.neck_lock_changed` |  |  |  |  | hw.id (required), palmimo.neck.lock_active (required) |
@@ -75,5 +82,9 @@ One row per name. Pull request comments show the change in this file, because `w
 | metric | `hw.voltage` |  | gauge | V |  | hw.id (required), hw.type (required) |
 | metric | `palmimo.driver.read_failures` |  | counter | {failure} |  | error.type (required), palmimo.driver.operation (required) |
 | metric | `palmimo.servo.current` |  | histogram | {raw} |  | hw.id (required), hw.type (required) |
+| metric | `palmimo.servo.goal_position` |  | gauge | deg |  | hw.id (required), hw.type (required) |
+| metric | `palmimo.servo.position` |  | gauge | deg |  | hw.id (required), hw.type (required) |
+| metric | `palmimo.servo.position_difference` |  | histogram | deg |  | hw.id (required), hw.type (required), palmimo.motion.name (recommended), palmimo.servo.direction (required) |
+| metric | `palmimo.servo.voltage` |  | histogram | V |  | hw.id (required), hw.type (required) |
 | attribute_group | `palmimo.resource` |  |  |  |  | deployment.environment.name (recommended), palmimo.sdk.version (recommended), service.instance.id (recommended), service.name (required), service.version (recommended), telemetry.sdk.language (recommended), telemetry.sdk.name (recommended), telemetry.sdk.version (recommended) |
 | attribute_group | `palmimo.span_event` |  |  |  |  | hw.id (recommended), hw.type (recommended), palmimo.motion.name (recommended), palmimo.overload.channel (recommended), palmimo.overload.current_raw (recommended), palmimo.overload.samples (recommended), palmimo.overload.threshold_raw (recommended), palmimo.rail.samples (recommended), palmimo.rail.threshold (recommended), palmimo.rail.voltage (recommended) |

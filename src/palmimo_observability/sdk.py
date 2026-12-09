@@ -35,13 +35,14 @@ from opentelemetry.exporter.otlp.json.http.trace_exporter import OTLPSpanExporte
 from opentelemetry.metrics._internal import _ProxyMeterProvider  # no public check for "not set yet"
 from opentelemetry.sdk._logs import LoggerProvider
 from opentelemetry.sdk._logs.export import BatchLogRecordProcessor, LogRecordExporter
-from opentelemetry.sdk.metrics import Histogram, MeterProvider
+from opentelemetry.sdk.metrics import AlwaysOffExemplarFilter, Histogram, MeterProvider
 from opentelemetry.sdk.metrics.export import AggregationTemporality, MetricReader, PeriodicExportingMetricReader
 from opentelemetry.sdk.resources import Resource
 from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export import BatchSpanProcessor, SpanExporter
 
 from . import _attributes as attrs
+from . import _incident, _sdk_logs
 
 __all__ = [
     "DEVICE_COLLECTOR_ENDPOINT",
@@ -58,6 +59,9 @@ DEVICE_COLLECTOR_ENDPOINT: Final = "http://127.0.0.1:4318"
 
 # Per export, retries included. Short, so shutdown() on SIGTERM finishes even when the Collector is down.
 DEVICE_COLLECTOR_TIMEOUT_S: Final = 2.0
+
+# Longest shutdown() waits for incident dumps still being read (the reporter caps it as well).
+DRAIN_INCIDENTS_S: Final = 2.0
 
 
 def default_output_dir() -> Path:
@@ -184,7 +188,12 @@ class DeviceCollector:
 
     def metric_reader(self) -> MetricReader:
         exporter = _DeviceMetricExporter(
-            endpoint=self._url("metrics"), timeout=DEVICE_COLLECTOR_TIMEOUT_S, compression=Compression.NONE
+            endpoint=self._url("metrics"),
+            timeout=DEVICE_COLLECTOR_TIMEOUT_S,
+            compression=Compression.NONE,
+            # A cumulative histogram's min / max cover the whole run; a Collector cannot turn that back into
+            # an interval's.
+            preferred_temporality={Histogram: AggregationTemporality.DELTA},
         )
         return PeriodicExportingMetricReader(exporter, export_interval_millis=self.metrics_export_interval_s * 1000)
 
@@ -197,6 +206,7 @@ class Telemetry:
     logger_provider: LoggerProvider
     meter_provider: MeterProvider
     destinations: tuple[Destination, ...]
+    sdk_log_forwarder: _sdk_logs.SdkLogForwarder | None = None
 
     def force_flush(self, timeout_millis: int = 30_000) -> bool:
         traces = self.tracer_provider.force_flush(timeout_millis)
@@ -206,6 +216,9 @@ class Telemetry:
 
     def shutdown(self) -> None:
         """Flush and close every destination (metrics get one last export). Call once, at application exit."""
+        if self.sdk_log_forwarder is not None:
+            _sdk_logs.uninstall(self.sdk_log_forwarder)  # before the provider closes: nothing is sent into it after
+        _incident.drain_all(DRAIN_INCIDENTS_S)  # dumps still being read emit into the logger provider closed below
         self.tracer_provider.shutdown()
         self.logger_provider.shutdown()
         self.meter_provider.shutdown()
@@ -272,13 +285,21 @@ def configure(
     to: Destination | Sequence[Destination] | None = None,
     resource_attributes: Mapping[str, str] | None = None,
     set_global: bool = False,
+    forward_loggers: Sequence[str] = (_sdk_logs.SDK_LOGGER_NAME,),
 ) -> Telemetry:
     """Build tracer, logger and meter providers that send to *to* (default: ``DeviceCollector()``).
 
     *to* is one destination or a list of them; every record goes to each.
 
-    Nothing global changes unless ``set_global=True``, and even then a provider
+    No OpenTelemetry global changes unless ``set_global=True``, and even then a provider
     that is already installed is left in place.
+
+    *forward_loggers*: Python loggers whose WARNING and above records (and their children's) are sent to
+    the new logger provider as logs, thinned, with paths cut and the exception and its traceback attached.
+    The default is the SDK's own ``palmimo_sdk``. An application's loggers are not sent unless named here,
+    because they can carry what users said or showed. A later ``configure()`` takes the handler over,
+    :meth:`Telemetry.shutdown` removes it, and an empty tuple attaches none and removes the one an
+    earlier ``configure()`` attached.
     """
     destinations = _as_destinations(to)
     resource = _build_resource(service_name, service_version, environment, resource_attributes)
@@ -288,11 +309,20 @@ def configure(
     for destination in destinations:
         tracer_provider.add_span_processor(BatchSpanProcessor(destination.span_exporter()))
         logger_provider.add_log_record_processor(BatchLogRecordProcessor(destination.log_exporter()))
-    meter_provider = MeterProvider(resource=resource, metric_readers=[d.metric_reader() for d in destinations])
+    meter_provider = MeterProvider(
+        resource=resource,
+        metric_readers=[d.metric_reader() for d in destinations],
+        exemplar_filter=AlwaysOffExemplarFilter(),  # nothing reads exemplars; each one costs a record per measurement
+    )
 
     if set_global:
         if isinstance(trace.get_tracer_provider(), trace.ProxyTracerProvider):
             trace.set_tracer_provider(tracer_provider)
         _set_global_logger_and_meter_providers(logger_provider, meter_provider)
 
-    return Telemetry(tracer_provider, logger_provider, meter_provider, destinations)
+    forwarder = None
+    if forward_loggers:
+        forwarder = _sdk_logs.install(logger_provider, forward_loggers)
+    else:
+        _sdk_logs.detach()  # an earlier configure() must not keep forwarding into a provider the app has replaced
+    return Telemetry(tracer_provider, logger_provider, meter_provider, destinations, forwarder)

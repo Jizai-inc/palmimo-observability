@@ -1,7 +1,7 @@
 # Generated from model/ by scripts/generate_semconv.sh. Do not edit.
 from typing import Final
 
-SCHEMA_URL: Final = "https://palmimo.dev/schemas/observability/0.1.0"
+SCHEMA_URL: Final = "https://palmimo.dev/schemas/observability/0.2.0"
 
 DEPLOYMENT_ENVIRONMENT_NAME: Final = "deployment.environment.name"
 ERROR_TYPE: Final = "error.type"
@@ -27,10 +27,15 @@ PALMIMO_HARDWARE_ERROR_BITS: Final = "palmimo.hardware.error_bits"
 PALMIMO_HARDWARE_ERROR_BITS_PREVIOUS: Final = "palmimo.hardware.error_bits.previous"
 PALMIMO_HARDWARE_ERROR_NAMES: Final = "palmimo.hardware.error_names"
 PALMIMO_HARDWARE_PREEXISTING: Final = "palmimo.hardware.preexisting"
+PALMIMO_INCIDENT_CURRENT_MAX: Final = "palmimo.incident.current_max"
+PALMIMO_INCIDENT_CURRENT_MAX_MOTOR: Final = "palmimo.incident.current_max_motor"
+PALMIMO_INCIDENT_CURRENT_TOTAL_MAX: Final = "palmimo.incident.current_total_max"
 PALMIMO_INCIDENT_FILE: Final = "palmimo.incident.file"
+PALMIMO_INCIDENT_MOTION_NEXT: Final = "palmimo.incident.motion_next"
 PALMIMO_INCIDENT_SCHEMA: Final = "palmimo.incident.schema"
 PALMIMO_INCIDENT_TRIGGER: Final = "palmimo.incident.trigger"
 PALMIMO_INCIDENT_TRUNCATED: Final = "palmimo.incident.truncated"
+PALMIMO_INCIDENT_VOLTAGE_MIN: Final = "palmimo.incident.voltage_min"
 PALMIMO_JOINTS: Final = "palmimo.joints"
 PALMIMO_LIMP_ACTIVE: Final = "palmimo.limp.active"
 PALMIMO_MOTION_FAILURE_COUNT: Final = "palmimo.motion.failure_count"
@@ -50,8 +55,10 @@ PALMIMO_RAIL_SAMPLES: Final = "palmimo.rail.samples"
 PALMIMO_RAIL_THRESHOLD: Final = "palmimo.rail.threshold"
 PALMIMO_RAIL_VOLTAGE: Final = "palmimo.rail.voltage"
 PALMIMO_REFUSALS_SUPPRESSED: Final = "palmimo.motion.suppressed_refusals"
+PALMIMO_SDK_SUPPRESSED_LOGS: Final = "palmimo.sdk.suppressed_logs"
 PALMIMO_SDK_VERSION: Final = "palmimo.sdk.version"
 PALMIMO_SERVO_BUS_CONNECTED: Final = "palmimo.servo.bus_connected"
+PALMIMO_SERVO_DIRECTION: Final = "palmimo.servo.direction"
 PALMIMO_STATE_PREVIOUS: Final = "palmimo.state.previous"
 PALMIMO_TOOL_DRIVES_SERVOS: Final = "palmimo.tool.drives_servos"
 PALMIMO_TOOL_LONG_RUNNING: Final = "palmimo.tool.long_running"
@@ -95,6 +102,10 @@ class Metric:
     HW_TEMPERATURE: Final = "hw.temperature"
     HW_VOLTAGE: Final = "hw.voltage"
     SERVO_CURRENT: Final = "palmimo.servo.current"
+    SERVO_GOAL_POSITION: Final = "palmimo.servo.goal_position"
+    SERVO_POSITION: Final = "palmimo.servo.position"
+    SERVO_POSITION_DIFFERENCE: Final = "palmimo.servo.position_difference"
+    SERVO_VOLTAGE: Final = "palmimo.servo.voltage"
 
 
 class Outcome:
@@ -107,3 +118,8 @@ class Outcome:
     REPLACED: Final = "replaced"
     SKIPPED: Final = "skipped"
     TRIPPED: Final = "tripped"
+
+
+class ServoDirection:
+    NEGATIVE: Final = "negative"
+    POSITIVE: Final = "positive"

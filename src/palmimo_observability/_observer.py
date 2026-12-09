@@ -6,18 +6,17 @@ access, nothing consumed (``drain_*_trips()`` stays available to the application
 
 from __future__ import annotations
 
-import json
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from opentelemetry import trace
 from opentelemetry._logs import Logger
-from palmimo_sdk import describe_hardware_error
 
 from . import _attributes as attrs
 from ._attributes import ErrorType, Event
 from ._events import Severity, emit_event
+from ._incident import IncidentReporter
 from ._safety import never_raises
 
 if TYPE_CHECKING:
@@ -30,9 +29,6 @@ _THERMAL_SEVERITY = {
     "unmonitored": Severity.WARN,
     "hot": Severity.ERROR,
 }
-
-# The flight recorder's incident format this module knows how to read.
-_INCIDENT_SCHEMA = "palmimo-incident/1"
 
 
 @dataclass(frozen=True)
@@ -64,12 +60,31 @@ class StepObserver:
 
     def __init__(self, logger: Logger) -> None:
         self._logger = logger
+        self._incidents = IncidentReporter(logger)
         self._previous: _Snapshot | None = None
 
     @never_raises
     def baseline(self, robot: Palmimo) -> None:
         """Take the robot's current state as the reference: only later changes are reported."""
         self._previous = _Snapshot.of(robot)
+
+    @never_raises
+    def catch_up_incident(self, robot: Palmimo) -> None:
+        """Report a dump written outside ``step()`` (``connect()`` and ``disconnect()`` flush an open window).
+
+        Call before :meth:`baseline`, which would otherwise absorb the new path unreported.
+        """
+        current = _Snapshot.of(robot)
+        previous = self._previous
+        if previous is None or current.incident_path == previous.incident_path:
+            return
+        self._previous = replace(previous, incident_path=current.incident_path)
+        if current.incident_path is not None:
+            self._incidents.report(current.incident_path, wait=True)  # off the control loop: read it here
+
+    def drain_incidents(self, timeout_s: float) -> None:
+        """Wait for dumps still being read; see :meth:`IncidentReporter.drain`."""
+        self._incidents.drain(timeout_s)
 
     @never_raises
     def after_step(self, robot: Palmimo) -> str | None:
@@ -95,7 +110,7 @@ class StepObserver:
                 {attrs.HW_ID: attrs.HW_ID_NECK, attrs.PALMIMO_NECK_LOCK_ACTIVE: current.neck_lock},
             )
         if current.incident_path != previous.incident_path and current.incident_path is not None:
-            self._incident_recorded(current.incident_path)
+            self._incidents.report(current.incident_path)
         if current.motion != previous.motion:
             emit_event(
                 self._logger,
@@ -144,30 +159,6 @@ class StepObserver:
                 attrs.PALMIMO_NECK_LOCK_ACTIVE: current.neck_lock,
             },
         )
-
-    def _incident_recorded(self, path: Path) -> None:
-        attributes: dict[str, Any] = {attrs.PALMIMO_INCIDENT_FILE: path.name}  # never the full path
-        attributes.update(_incident_header_attributes(path))
-        emit_event(self._logger, Event.INCIDENT_RECORDED, Severity.ERROR, attributes)
-
-
-def _incident_header_attributes(path: Path) -> dict[str, Any]:
-    """Read the flight recorder's header line. Any surprise: report the file name only."""
-    try:
-        with path.open(encoding="utf-8") as stream:
-            header = json.loads(stream.readline())
-    except (OSError, ValueError):
-        return {}
-    if not isinstance(header, dict) or header.get("schema") != _INCIDENT_SCHEMA:
-        return {attrs.PALMIMO_INCIDENT_SCHEMA: str(header.get("schema")) if isinstance(header, dict) else None}
-    bits = header.get("trigger_bits") or {}
-    names = sorted({name for value in bits.values() for name in describe_hardware_error(int(value)).split(",")} - {"-"})
-    return {
-        attrs.PALMIMO_INCIDENT_SCHEMA: _INCIDENT_SCHEMA,
-        attrs.PALMIMO_INCIDENT_TRIGGER: [str(motor) for motor in header.get("trigger", [])],
-        attrs.PALMIMO_HARDWARE_ERROR_NAMES: names,
-        attrs.PALMIMO_INCIDENT_TRUNCATED: bool(header.get("truncated", False)),
-    }
 
 
 def _add_span_event(name: str, attributes: dict[str, Any]) -> None:

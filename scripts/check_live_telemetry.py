@@ -284,7 +284,8 @@ def emitted_names(report: dict[str, Any]) -> set[str]:
         if span := sample.get("span"):
             names.add(span["name"])
         if log := sample.get("log"):
-            names.add(log["event_name"])
+            if log.get("event_name"):  # log records of the SDK's own logging carry no event name
+                names.add(log["event_name"])
         if metric := sample.get("metric"):
             names.add(metric["name"])
     return names | seen_span_events(report)
