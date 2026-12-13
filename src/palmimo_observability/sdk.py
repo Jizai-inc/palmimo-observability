@@ -42,7 +42,7 @@ from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export import BatchSpanProcessor, SpanExporter
 
 from . import _attributes as attrs
-from . import _incident, _sdk_logs
+from . import _incident, _sdk_logs, _shutdown
 
 __all__ = [
     "DEVICE_COLLECTOR_ENDPOINT",
@@ -219,9 +219,9 @@ class Telemetry:
         if self.sdk_log_forwarder is not None:
             _sdk_logs.uninstall(self.sdk_log_forwarder)  # before the provider closes: nothing is sent into it after
         _incident.drain_all(DRAIN_INCIDENTS_S)  # dumps still being read emit into the logger provider closed below
-        self.tracer_provider.shutdown()
-        self.logger_provider.shutdown()
-        self.meter_provider.shutdown()
+        for provider in (self.tracer_provider, self.logger_provider, self.meter_provider):
+            _shutdown.mark_closed(provider)
+            provider.shutdown()
 
 
 def _palmimo_sdk_version() -> str | None:

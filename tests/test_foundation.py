@@ -92,6 +92,28 @@ def test_configure_leaves_globals_alone_without_a_name_or_when_told_not_to(tmp_p
     assert result.returncode == 0, result.stderr
 
 
+def test_exit_flush_skips_providers_the_application_already_shut_down(tmp_path: Path) -> None:
+    result = run_isolated(f"""
+        import logging
+        from opentelemetry import metrics
+        from palmimo_observability import InstrumentedPalmimo, _shutdown
+        from palmimo_observability.sdk import LocalFiles, configure
+        records = []
+        class Collect(logging.Handler):
+            def emit(self, record):
+                records.append(record)
+        logging.getLogger().addHandler(Collect())
+        telemetry = configure(service_name="t", to=LocalFiles(output_dir={str(tmp_path)!r}))
+        robot = InstrumentedPalmimo(auto_wake=False)
+        metrics.get_meter("t").create_counter("palmimo.test.count").add(1)
+        telemetry.shutdown()
+        _shutdown._on_exit()
+        warnings = [r.getMessage() for r in records if r.levelno >= logging.WARNING]
+        assert not warnings, warnings
+    """)
+    assert result.returncode == 0, result.stderr
+
+
 def test_configure_warns_when_it_cannot_install_the_globals(tmp_path: Path) -> None:
     result = run_isolated(f"""
         import logging
