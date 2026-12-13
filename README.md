@@ -218,11 +218,11 @@ Both destinations send histograms as deltas, so each data point's min / max cove
 | `environment` | `None` | For example `dev` or `demo` |
 | `to` | `DeviceCollector()` | One destination or a list |
 | `resource_attributes` | `None` | Extra attributes on every record |
-| `set_global` | `False` | Also install as the global OpenTelemetry providers, only if none are set yet |
+| `set_global` | `None` | Also install as the global OpenTelemetry providers, only if none are set yet (a warning is logged when one already is). `None` means `True` when `service_name` is given, `False` otherwise |
 
 When configuring explicitly, call `telemetry.shutdown()` before exit so buffered records are written. Automatically created providers flush at process exit.
 
-Without `set_global=True`, pass the providers to each class and helper yourself, for example `InstrumentedPalmimo(tracer_provider=telemetry.tracer_provider, logger_provider=telemetry.logger_provider)` and `InstrumentedDynamixelDriver(port=..., logger_provider=telemetry.logger_provider, meter_provider=telemetry.meter_provider)`.
+Without the globals installed (`set_global=False`, or no `service_name`), pass the providers to each class and helper yourself, for example `InstrumentedPalmimo(tracer_provider=telemetry.tracer_provider, logger_provider=telemetry.logger_provider)` and `InstrumentedDynamixelDriver(port=..., logger_provider=telemetry.logger_provider, meter_provider=telemetry.meter_provider)`.
 
 If your application already sets up OpenTelemetry, skip `configure()`. Everything uses your global providers.
 
@@ -401,4 +401,4 @@ with span("palmimo.app.parse") as s:
 
 - **No extra servo reads.** Events come from values the SDK already reads.
 - **Telemetry never breaks the robot.** Errors inside the library, including a span processor in your own provider failing when a span starts or ends, are logged at DEBUG and ignored. Results and exceptions from the SDK reach your code unchanged.
-- **Instrumentation classes declare telemetry.** Without provider arguments, creating a class automatically configures `DeviceCollector()` once if no global tracer provider exists. Existing globals are never replaced. Function helpers never trigger setup, and explicit `configure()` installs globals only with `set_global=True`.
+- **Instrumentation classes declare telemetry.** Without provider arguments, creating a class automatically configures `DeviceCollector()` once if no global tracer provider exists. Existing globals are never replaced. Function helpers never trigger setup, and explicit `configure()` installs globals when given a `service_name` or `set_global=True`.

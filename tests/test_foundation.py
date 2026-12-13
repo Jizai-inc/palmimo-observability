@@ -58,12 +58,54 @@ def test_import_does_not_load_the_sdk() -> None:
     assert result.returncode == 0, result.stderr
 
 
-def test_configure_leaves_globals_alone_by_default(tmp_path: Path) -> None:
+def test_configure_with_a_service_name_installs_the_globals_that_unwired_instrumentation_records_to(
+    tmp_path: Path,
+) -> None:
     result = run_isolated(f"""
-        from opentelemetry import trace
+        import json
+        from opentelemetry import metrics
         from palmimo_observability.sdk import LocalFiles, configure
-        configure(service_name="t", to=LocalFiles(output_dir={str(tmp_path)!r}))
+        telemetry = configure(service_name="named-app", to=LocalFiles(output_dir={str(tmp_path)!r}))
+        assert metrics.get_meter_provider() is telemetry.meter_provider
+        metrics.get_meter("t").create_counter("palmimo.test.count").add(1)
+        telemetry.shutdown()
+        line = json.loads(open({str(tmp_path / "metrics.jsonl")!r}).read().splitlines()[-1])
+        attrs = {{a["key"]: a["value"] for a in line["resourceMetrics"][0]["resource"]["attributes"]}}
+        assert attrs["service.name"]["stringValue"] == "named-app", attrs
+    """)
+    assert result.returncode == 0, result.stderr
+
+
+@pytest.mark.parametrize(
+    "arguments",
+    ["", 'service_name="t", set_global=False', "set_global=None"],
+    ids=["no-name", "explicit-false", "none"],
+)
+def test_configure_leaves_globals_alone_without_a_name_or_when_told_not_to(tmp_path: Path, arguments: str) -> None:
+    result = run_isolated(f"""
+        from opentelemetry import metrics, trace
+        from palmimo_observability.sdk import LocalFiles, configure
+        configure({arguments + ", " if arguments else ""}to=LocalFiles(output_dir={str(tmp_path)!r}))
         assert isinstance(trace.get_tracer_provider(), trace.ProxyTracerProvider)
+        assert type(metrics.get_meter_provider()).__name__ == "_ProxyMeterProvider"
+    """)
+    assert result.returncode == 0, result.stderr
+
+
+def test_configure_warns_when_it_cannot_install_the_globals(tmp_path: Path) -> None:
+    result = run_isolated(f"""
+        import logging
+        from opentelemetry import trace
+        from opentelemetry.sdk.trace import TracerProvider
+        from palmimo_observability.sdk import LocalFiles, configure
+        records = []
+        class Collect(logging.Handler):
+            def emit(self, record):
+                records.append(record)
+        logging.getLogger("palmimo_observability").addHandler(Collect())
+        trace.set_tracer_provider(TracerProvider())
+        configure(service_name="t", to=LocalFiles(output_dir={str(tmp_path)!r}))
+        assert [r.levelno for r in records] == [logging.WARNING], records
     """)
     assert result.returncode == 0, result.stderr
 

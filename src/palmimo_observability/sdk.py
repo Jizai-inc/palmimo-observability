@@ -284,15 +284,16 @@ def configure(
     environment: str | None = None,
     to: Destination | Sequence[Destination] | None = None,
     resource_attributes: Mapping[str, str] | None = None,
-    set_global: bool = False,
+    set_global: bool | None = None,
     forward_loggers: Sequence[str] = (_sdk_logs.SDK_LOGGER_NAME,),
 ) -> Telemetry:
     """Build tracer, logger and meter providers that send to *to* (default: ``DeviceCollector()``).
 
     *to* is one destination or a list of them; every record goes to each.
 
-    No OpenTelemetry global changes unless ``set_global=True``, and even then a provider
-    that is already installed is left in place.
+    *set_global* installs the providers as the OpenTelemetry globals; it defaults to True when
+    *service_name* is given and False otherwise. A global that is already set is left in place,
+    and a warning names the providers that were not installed.
 
     *forward_loggers*: Python loggers whose WARNING and above records (and their children's) are sent to
     the new logger provider as logs, thinned, with paths cut and the exception and its traceback attached.
@@ -315,10 +316,27 @@ def configure(
         exemplar_filter=AlwaysOffExemplarFilter(),  # nothing reads exemplars; each one costs a record per measurement
     )
 
+    if set_global is None:
+        set_global = service_name is not None
     if set_global:
         if isinstance(trace.get_tracer_provider(), trace.ProxyTracerProvider):
             trace.set_tracer_provider(tracer_provider)
         _set_global_logger_and_meter_providers(logger_provider, meter_provider)
+        not_installed = [
+            name
+            for name, installed, ours in (
+                ("tracer", trace.get_tracer_provider(), tracer_provider),
+                ("logger", _logs.get_logger_provider(), logger_provider),
+                ("meter", metrics.get_meter_provider(), meter_provider),
+            )
+            if installed is not ours
+        ]
+        if not_installed:
+            logging.getLogger("palmimo_observability").warning(
+                "OpenTelemetry global %s provider already set; the one from configure() was not installed. "
+                "Pass telemetry.tracer_provider, logger_provider and meter_provider to the instrumentation explicitly.",
+                "/".join(not_installed),
+            )
 
     forwarder = None
     if forward_loggers:
