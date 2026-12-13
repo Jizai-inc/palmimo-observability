@@ -45,6 +45,8 @@ class FakeDriver(ServoDriver):
             voltage=dict.fromkeys(names, 7.4),
             temperature=dict.fromkeys(names, 40),
             position={m: self.positions[m] for m in names},
+            velocity=dict.fromkeys(names, -30.0),
+            pwm=dict.fromkeys(names, 12.5),
         )
 
     def read_hardware_errors(self, motors: Sequence[str] | None = None) -> HardwareErrorRead:
@@ -92,6 +94,8 @@ class ScriptedDriver(FakeDriver):
             voltage=read.voltage,
             temperature=read.temperature,
             position=read.position,
+            velocity=read.velocity,
+            pwm=read.pwm,
             silent=tuple(m for m in self.silent if m in (motors or ALL_MOTORS)),
         )
 

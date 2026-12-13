@@ -443,7 +443,7 @@ requires-dist = [
     { name = "opentelemetry-exporter-otlp-json-file", marker = "extra == 'sdk'", specifier = "~=0.66b2" },
     { name = "opentelemetry-exporter-otlp-json-http", marker = "extra == 'sdk'", specifier = "~=0.66b2" },
     { name = "opentelemetry-sdk", marker = "extra == 'sdk'", specifier = "~=1.45.2" },
-    { name = "palmimo-sdk", extras = ["agent"], specifier = ">=0.1.5,<0.2" },
+    { name = "palmimo-sdk", extras = ["agent"], git = "https://github.com/Jizai-inc/palmimo-devkit?subdirectory=packages%2Fpalmimo_sdk&rev=8e47d8d81b67f0d29fb347e42d9fb2fe096e8aa1" },
 ]
 provides-extras = ["sdk"]
 
@@ -460,13 +460,9 @@ dev = [
 [[package]]
 name = "palmimo-sdk"
 version = "0.1.5"
-source = { registry = "https://pypi.org/simple" }
+source = { git = "https://github.com/Jizai-inc/palmimo-devkit?subdirectory=packages%2Fpalmimo_sdk&rev=8e47d8d81b67f0d29fb347e42d9fb2fe096e8aa1#8e47d8d81b67f0d29fb347e42d9fb2fe096e8aa1" }
 dependencies = [
     { name = "pyserial" },
-]
-sdist = { url = "https://files.pythonhosted.org/packages/b4/da/3c208b479a7ba234b24e6228d62c61c6cf3f4afe02f89a75f9e8cdc3ef26/palmimo_sdk-0.1.5.tar.gz", hash = "sha256:90d7d23ba7233bf71259c3136c09e81cd3258be639e935dcea6b741b7b9a9e34", size = 459188, upload-time = "2026-11-29T17:07:51.59Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/03/7a/519db005ce25faa67694a213f4847f23f58b3829da739baa26d6f69b2d46/palmimo_sdk-0.1.5-py3-none-any.whl", hash = "sha256:392247fe871292313637167e57d7b79001927bea440c82d4f5919a96779b6c1e", size = 293786, upload-time = "2026-11-29T17:07:50.026Z" },
 ]
 
 [package.optional-dependencies]

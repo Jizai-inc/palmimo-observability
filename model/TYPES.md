@@ -85,6 +85,8 @@ One row per name. Pull request comments show the change in this file, because `w
 | metric | `palmimo.servo.goal_position` |  | gauge | deg |  | hw.id (required), hw.type (required) |
 | metric | `palmimo.servo.position` |  | gauge | deg |  | hw.id (required), hw.type (required) |
 | metric | `palmimo.servo.position_difference` |  | histogram | deg |  | hw.id (required), hw.type (required), palmimo.motion.name (recommended), palmimo.servo.direction (required) |
+| metric | `palmimo.servo.pwm` |  | histogram | % |  | hw.id (required), hw.type (required) |
+| metric | `palmimo.servo.velocity` |  | histogram | deg/s |  | hw.id (required), hw.type (required) |
 | metric | `palmimo.servo.voltage` |  | histogram | V |  | hw.id (required), hw.type (required) |
 | attribute_group | `palmimo.resource` |  |  |  |  | deployment.environment.name (recommended), palmimo.sdk.version (recommended), service.instance.id (recommended), service.name (required), service.version (recommended), telemetry.sdk.language (recommended), telemetry.sdk.name (recommended), telemetry.sdk.version (recommended) |
 | attribute_group | `palmimo.span_event` |  |  |  |  | hw.id (recommended), hw.type (recommended), palmimo.motion.name (recommended), palmimo.overload.channel (recommended), palmimo.overload.current_raw (recommended), palmimo.overload.samples (recommended), palmimo.overload.threshold_raw (recommended), palmimo.rail.samples (recommended), palmimo.rail.threshold (recommended), palmimo.rail.voltage (recommended) |

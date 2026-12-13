@@ -64,6 +64,18 @@ class ServoMetrics:
             description="Magnitude of goal minus measured servo position per export interval",
             explicit_bucket_boundaries_advisory=[],
         )
+        self._velocity = meter.create_histogram(
+            Metric.SERVO_VELOCITY,
+            unit="deg/s",
+            description="Magnitude of servo angular speed per export interval",
+            explicit_bucket_boundaries_advisory=[],
+        )
+        self._pwm = meter.create_histogram(
+            Metric.SERVO_PWM,
+            unit="%",
+            description="Magnitude of servo output PWM per export interval",
+            explicit_bucket_boundaries_advisory=[],
+        )
         # Called 30 times a second for 18 motors on the control thread: build each attribute set once.
         self._motor_attributes: dict[str, dict[str, str]] = {}
         self._clock = clock  # the SDK's own guards use a monotonic clock too
@@ -113,6 +125,11 @@ class ServoMetrics:
             self._current.record(
                 abs(raw), self._servo(motor)
             )  # the sign is direction; the overload guard uses |current|
+        # Absent on a palmimo-sdk whose ServoTelemetry predates velocity/pwm.
+        for motor, speed in getattr(read, "velocity", {}).items():
+            self._velocity.record(abs(speed), self._servo(motor))
+        for motor, duty in getattr(read, "pwm", {}).items():
+            self._pwm.record(abs(duty), self._servo(motor))
         for motor, tick in read.position.items():
             goal = None if goals is None else goals.get(motor)
             if motor in due:
