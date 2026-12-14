@@ -321,12 +321,35 @@ def configure(
     :meth:`Telemetry.shutdown` removes it, and an empty tuple attaches none and removes the one an
     earlier ``configure()`` attached.
 
-    The first call in a process, including the automatic setup an instrumentation class runs, collects the
-    garbage and then calls ``gc.freeze()``: the objects alive at that point (imports, the providers) are left
-    out of later full collections, which shortens their pause in the control loop. Such an object that later
-    becomes part of a garbage cycle is never freed, so at most the heap of that moment stays; objects created
-    afterwards are collected as usual. ``gc.unfreeze()`` undoes it.
+    The first setup in a process (this call, or the automatic setup an instrumentation class runs) collects
+    the garbage and then calls ``gc.freeze()``: the objects alive at that point, mostly imported modules, are
+    left out of later full collections, which shortens their pause in the control loop. Such an object that
+    later becomes part of a garbage cycle is never freed, together with what it then references; each one
+    can leak only once. ``gc.unfreeze()`` undoes the freeze.
     """
+    _freeze_startup_heap()  # first: a finalizer it runs may start the automatic setup, which this call then overrides
+    return _build_telemetry(
+        service_name=service_name,
+        service_version=service_version,
+        environment=environment,
+        to=to,
+        resource_attributes=resource_attributes,
+        set_global=set_global,
+        forward_loggers=forward_loggers,
+    )
+
+
+def _build_telemetry(
+    *,
+    service_name: str | None = None,
+    service_version: str | None = None,
+    environment: str | None = None,
+    to: Destination | Sequence[Destination] | None = None,
+    resource_attributes: Mapping[str, str] | None = None,
+    set_global: bool | None = None,
+    forward_loggers: Sequence[str] = (_sdk_logs.SDK_LOGGER_NAME,),
+) -> Telemetry:
+    """:func:`configure` without the heap freeze."""
     destinations = _as_destinations(to)
     resource = _build_resource(service_name, service_version, environment, resource_attributes)
 
@@ -368,5 +391,4 @@ def configure(
         forwarder = _sdk_logs.install(logger_provider, forward_loggers)
     else:
         _sdk_logs.detach()  # an earlier configure() must not keep forwarding into a provider the app has replaced
-    _freeze_startup_heap()
     return Telemetry(tracer_provider, logger_provider, meter_provider, destinations, forwarder)
