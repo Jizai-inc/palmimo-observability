@@ -199,13 +199,14 @@ from palmimo_observability.sdk import DeviceCollector, LocalFiles, configure
 configure(service_name="my-robot-app")  # DeviceCollector()
 configure(service_name="my-robot-app", to=LocalFiles(output_dir="./telemetry"))
 configure(service_name="my-robot-app", to=DeviceCollector())  # the robot's Collector
-configure(service_name="my-robot-app", to=[DeviceCollector(), LocalFiles()])  # both
 ```
 
 | Destination | Writes | Options |
 | --- | --- | --- |
 | `LocalFiles` | `traces.jsonl`, `logs.jsonl`, `metrics.jsonl`, written by your app | `output_dir` (default `$XDG_STATE_HOME/palmimo/telemetry`, usually `~/.local/state/palmimo/telemetry`), `metrics_export_interval_s` (default `60`) |
 | `DeviceCollector` (default) | OTLP/HTTP to the Collector at `127.0.0.1:4318`; the Collector decides where it goes | `metrics_export_interval_s` (default `15`) |
+
+On a robot, send to `DeviceCollector()` only. The Collector already writes local files when Portal's Local destination is on, and every destination you add keeps its own copy of the metric aggregation on the control thread: on a Raspberry Pi 5, each one adds about 0.8 ms to every servo sweep (90 measurements). `LocalFiles` is for running without a robot, against a simulator or a dummy driver; a list of destinations is meant for tests.
 
 `DeviceCollector` has no address option, and `OTEL_EXPORTER_OTLP_*_ENDPOINT` cannot redirect it: an app only says that it sends to the robot's Collector. If the Collector is down, each batch is retried for up to 2 seconds and then dropped. The robot keeps running, and `shutdown()` still returns promptly. DeviceCollector export failures log at WARNING once per process, then at DEBUG across all signals and destinations. Exporters created by your application are unaffected.
 
