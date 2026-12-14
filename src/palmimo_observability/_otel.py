@@ -48,19 +48,16 @@ def ensure_configured(*providers: object) -> None:
             return
         _auto_configure_attempted = True
         try:
-            from .sdk import _build_telemetry, _freeze_startup_heap, _set_global_logger_and_meter_providers
+            from .sdk import _set_global_logger_and_meter_providers, configure
         except ImportError:
             logging.getLogger("palmimo_observability").debug(
                 "Automatic telemetry setup needs palmimo-observability[sdk]", exc_info=True
             )
             return
-        telemetry = _build_telemetry(set_global=False)
+        telemetry = configure(set_global=False)
         if isinstance(trace.get_tracer_provider(), trace.ProxyTracerProvider):
             trace.set_tracer_provider(telemetry.tracer_provider)
         if trace.get_tracer_provider() is not telemetry.tracer_provider:
             telemetry.shutdown()
             return
         _set_global_logger_and_meter_providers(telemetry.logger_provider, telemetry.meter_provider)
-    # After the lock: the collection runs finalizers, and one that waits for another thread building
-    # instrumentation would wait on it forever.
-    _freeze_startup_heap()

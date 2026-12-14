@@ -16,9 +16,7 @@ SRC = Path(__file__).resolve().parents[1] / "src" / "palmimo_observability"
 
 def run_isolated(code: str) -> subprocess.CompletedProcess[str]:
     """Run in a fresh interpreter: OTel globals can only be set once per process."""
-    return subprocess.run(
-        [sys.executable, "-c", textwrap.dedent(code)], capture_output=True, text=True, check=False, timeout=30
-    )
+    return subprocess.run([sys.executable, "-c", textwrap.dedent(code)], capture_output=True, text=True, check=False)
 
 
 def test_only_sdk_py_imports_the_otel_sdk() -> None:
@@ -228,57 +226,20 @@ def test_internal_modules_import_without_the_sdk(module: str) -> None:
         "InstrumentedPalmimo(handle_sigterm=False)",  # the automatic setup, with no configure() call
     ],
 )
-def test_first_setup_collects_the_garbage_then_freezes_the_heap_once(tmp_path: Path, first_setup: str) -> None:
-    """Full collections skip what was alive at the first setup; garbage is collected, not pinned."""
+def test_first_setup_freezes_the_heap_once(tmp_path: Path, first_setup: str) -> None:
+    """Full collections skip what was alive at the first setup, and a later configure() does not freeze again."""
     result = run_isolated(f"""
-        import gc, weakref
+        import gc
         from pathlib import Path
         from palmimo_observability import InstrumentedPalmimo
         from palmimo_observability.sdk import LocalFiles, configure
         out = Path({str(tmp_path)!r})
-        gc.disable()  # only the setup may collect the cycle below
         class Node: pass
         before = Node()
-        cycle = Node(); cycle.me = cycle; cycle_ref = weakref.ref(cycle); del cycle
         {first_setup}
-        assert cycle_ref() is None, "garbage alive at setup was frozen instead of collected"
         assert not any(o is before for o in gc.get_objects()), "full collections still scan the startup heap"
         after = Node()
         configure(to=LocalFiles(output_dir=out / "2")).shutdown()
         assert any(o is after for o in gc.get_objects()), "a later configure() froze the heap again"
     """)
     assert result.returncode == 0, result.stderr
-
-
-def test_instrumentation_built_from_a_finalizer_on_another_thread_does_not_hang_the_automatic_setup() -> None:
-    result = run_isolated("""
-        import gc, threading
-        from palmimo_observability import InstrumentedPalmimo
-        gc.disable()
-        built = []
-        class BuildsWhenCollected:
-            def __del__(self):
-                worker = threading.Thread(target=lambda: built.append(InstrumentedPalmimo(handle_sigterm=False)))
-                worker.start(); worker.join()
-        cycle = BuildsWhenCollected(); cycle.me = cycle; del cycle
-        InstrumentedPalmimo(handle_sigterm=False)
-        assert built, "the setup did not collect the cycle"
-    """)
-    assert result.returncode == 0, result.stderr
-
-
-def test_configure_keeps_its_log_forwarding_when_its_collection_runs_the_automatic_setup(tmp_path: Path) -> None:
-    result = run_isolated(f"""
-        import gc, logging
-        from palmimo_observability import InstrumentedPalmimo
-        from palmimo_observability.sdk import LocalFiles, configure
-        gc.disable()
-        class BuildsWhenCollected:
-            def __del__(self): InstrumentedPalmimo(handle_sigterm=False)
-        cycle = BuildsWhenCollected(); cycle.me = cycle; del cycle
-        telemetry = configure(to=LocalFiles(output_dir={str(tmp_path)!r}))
-        logging.getLogger("palmimo_sdk").warning("servo bus slow")
-        telemetry.shutdown()
-    """)
-    assert result.returncode == 0, result.stderr
-    assert "servo bus slow" in (tmp_path / "logs.jsonl").read_text()

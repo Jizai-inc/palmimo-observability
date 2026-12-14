@@ -63,15 +63,15 @@ def auto_configuration(monkeypatch, tmp_path):
         proxy_name = f"_PROXY_{prefix}_PROVIDER"
         monkeypatch.setattr(module, proxy_name, type(getattr(module, proxy_name))())
     monkeypatch.setattr(_otel, "_auto_configure_attempted", False)
-    build = sdk._build_telemetry
+    configure = sdk.configure
     built = []
 
-    def build_for_test(**kwargs):
-        telemetry = build(**{**kwargs, "to": sdk.LocalFiles(output_dir=tmp_path)})
+    def configure_for_test(**kwargs):
+        telemetry = configure(**{**kwargs, "to": sdk.LocalFiles(output_dir=tmp_path)})
         built.append(telemetry)
         return telemetry
 
-    monkeypatch.setattr(sdk, "_build_telemetry", build_for_test)
+    monkeypatch.setattr(sdk, "configure", configure_for_test)
     yield built
     for telemetry in built:
         telemetry.shutdown()
@@ -191,20 +191,20 @@ def test_auto_configuration_preserves_other_global_providers(signal, auto_config
 def test_auto_configuration_discards_providers_when_application_wins(monkeypatch, auto_configuration):
     entered = threading.Event()
     resume = threading.Event()
-    build = sdk._build_telemetry
+    configure = sdk.configure
     shutdown = sdk.Telemetry.shutdown
     discarded = []
 
-    def paused_build(**kwargs):
+    def paused_configure(**kwargs):
         entered.set()
         assert resume.wait(5)
-        return build(**kwargs)
+        return configure(**kwargs)
 
     def track_shutdown(telemetry):
         shutdown(telemetry)
         discarded.append(telemetry)
 
-    monkeypatch.setattr(sdk, "_build_telemetry", paused_build)
+    monkeypatch.setattr(sdk, "configure", paused_configure)
     monkeypatch.setattr(sdk.Telemetry, "shutdown", track_shutdown)
     existing_logger = _logs.get_logger_provider()
     existing_meter = metrics.get_meter_provider()

@@ -284,15 +284,16 @@ _heap_frozen_lock = threading.Lock()
 
 def _freeze_startup_heap() -> None:
     # CPython's full collection walks every tracked object, so its pause grows with the whole heap, and
-    # the exports' allocations are what start one: about 30 ms on the robot for a small app, past
-    # a 60 fps frame. Frozen objects are skipped. Only once per process: a later freeze would pin the
-    # earlier providers, which become garbage when the app replaces them.
+    # the exports' allocations are what start one: about 30 ms on the robot for a small app, past a
+    # 60 fps frame. Frozen objects are skipped. No gc.collect() first: it runs finalizers, which may build
+    # instrumentation in the middle of setup, and the startup garbage it would free is a few dozen objects.
+    # Only once per process: a later freeze would pin the earlier providers, which become garbage when the
+    # app replaces them.
     global _heap_frozen
     with _heap_frozen_lock:
         if _heap_frozen:
             return
         _heap_frozen = True
-    gc.collect()  # garbage left at freeze time is never collected
     gc.freeze()
 
 
@@ -321,35 +322,12 @@ def configure(
     :meth:`Telemetry.shutdown` removes it, and an empty tuple attaches none and removes the one an
     earlier ``configure()`` attached.
 
-    The first setup in a process (this call, or the automatic setup an instrumentation class runs) collects
-    the garbage and then calls ``gc.freeze()``: the objects alive at that point, mostly imported modules, are
-    left out of later full collections, which shortens their pause in the control loop. Such an object that
-    later becomes part of a garbage cycle is never freed, together with what it then references; each one
-    can leak only once. ``gc.unfreeze()`` undoes the freeze.
+    The first setup in a process (this call, or the automatic setup an instrumentation class runs) ends
+    with ``gc.freeze()``: the objects alive at that point (imports, the providers) are left out of later
+    full collections, which shortens their pause in the control loop. Such an object that later becomes
+    part of a garbage cycle is never freed, together with what it then references, including objects
+    created after the freeze. ``gc.unfreeze()`` undoes the freeze.
     """
-    _freeze_startup_heap()  # first: a finalizer it runs may start the automatic setup, which this call then overrides
-    return _build_telemetry(
-        service_name=service_name,
-        service_version=service_version,
-        environment=environment,
-        to=to,
-        resource_attributes=resource_attributes,
-        set_global=set_global,
-        forward_loggers=forward_loggers,
-    )
-
-
-def _build_telemetry(
-    *,
-    service_name: str | None = None,
-    service_version: str | None = None,
-    environment: str | None = None,
-    to: Destination | Sequence[Destination] | None = None,
-    resource_attributes: Mapping[str, str] | None = None,
-    set_global: bool | None = None,
-    forward_loggers: Sequence[str] = (_sdk_logs.SDK_LOGGER_NAME,),
-) -> Telemetry:
-    """:func:`configure` without the heap freeze."""
     destinations = _as_destinations(to)
     resource = _build_resource(service_name, service_version, environment, resource_attributes)
 
@@ -391,4 +369,5 @@ def _build_telemetry(
         forwarder = _sdk_logs.install(logger_provider, forward_loggers)
     else:
         _sdk_logs.detach()  # an earlier configure() must not keep forwarding into a provider the app has replaced
+    _freeze_startup_heap()
     return Telemetry(tracer_provider, logger_provider, meter_provider, destinations, forwarder)
