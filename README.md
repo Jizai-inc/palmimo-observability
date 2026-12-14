@@ -102,7 +102,7 @@ Package releases use `v*` tags and are separate from telemetry schema releases (
 Tests marked `hardware` need a real robot and are skipped by default. Copy the repo to the robot, put the robot on the floor, then run on the robot:
 
 ```bash
-uv run --extra sdk --with "palmimo-sdk[hardware]==0.1.5" pytest -m hardware
+uv run --extra sdk --with "palmimo-sdk[hardware]==0.1.6" pytest -m hardware
 ```
 
 | Option | Adds |
@@ -117,7 +117,7 @@ The telemetry files from the run are kept; their folder is printed at the end.
 For checks a person has to do (watching the motions, pulling a cable), record a session and keep the files:
 
 ```bash
-uv run --extra sdk --with "palmimo-sdk[hardware]==0.1.5" python scripts/record_session.py --hold 30
+uv run --extra sdk --with "palmimo-sdk[hardware]==0.1.6" python scripts/record_session.py --hold 30
 ```
 
 ### Adding a Name

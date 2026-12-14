@@ -8,7 +8,7 @@ license = "Apache-2.0"
 requires-python = ">=3.12"
 dependencies = [
     "opentelemetry-api>=1.45.2,<2",
-    "palmimo-sdk[agent]>=0.1.5,<0.2",
+    "palmimo-sdk[agent]>=0.1.6,<0.2",
 ]
 
 keywords = ["robotics", "palmimo", "opentelemetry", "observability"]
@@ -49,10 +49,6 @@ dev = [
     "pyyaml>=6.0.4",
     "ruff>=0.17.6",
 ]
-
-[tool.uv.sources]
-# Temporary: replace with the PyPI release of palmimo-sdk that returns velocity/pwm before merging.
-palmimo-sdk = { git = "https://github.com/Jizai-inc/palmimo-devkit", rev = "8e47d8d81b67f0d29fb347e42d9fb2fe096e8aa1", subdirectory = "packages/palmimo_sdk" }
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

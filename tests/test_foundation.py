@@ -163,7 +163,7 @@ def test_configure_writes_otlp_json_lines(tmp_path: Path) -> None:
     log = json.loads((out / "logs.jsonl").read_text())["resourceLogs"][0]["scopeLogs"][0]["logRecords"][0]
 
     assert resource["service.name"] == "palmimo-test"
-    assert resource["palmimo.sdk.version"] == "0.1.5"
+    assert resource["palmimo.sdk.version"] == "0.1.6"
     assert "service.instance.id" in resource
     assert len(span["traceId"]) == 32 and len(span["spanId"]) == 16  # hex, not base64
     assert isinstance(span["kind"], int)
