@@ -217,3 +217,23 @@ def test_internal_modules_import_without_the_sdk(module: str) -> None:
         assert "opentelemetry.sdk" not in sys.modules
     """)
     assert result.returncode == 0, result.stderr
+
+
+def test_configure_collects_the_garbage_then_freezes_the_heap_once(tmp_path: Path) -> None:
+    """Full collections skip what was alive at the first configure(); garbage is collected, not pinned."""
+    result = run_isolated(f"""
+        import gc, weakref
+        from palmimo_observability.sdk import LocalFiles, configure
+        gc.disable()  # only configure() may collect the cycle below
+        class Node: pass
+        before = Node()
+        cycle = Node(); cycle.me = cycle; cycle_ref = weakref.ref(cycle); del cycle
+        first = configure(to=LocalFiles(output_dir={str(tmp_path / "1")!r}))
+        assert cycle_ref() is None, "garbage alive at configure() was frozen instead of collected"
+        assert not any(o is before for o in gc.get_objects()), "full collections still scan the startup heap"
+        after = Node()
+        second = configure(to=LocalFiles(output_dir={str(tmp_path / "2")!r}))
+        assert any(o is after for o in gc.get_objects()), "a later configure() froze the heap again"
+        first.shutdown(); second.shutdown()
+    """)
+    assert result.returncode == 0, result.stderr

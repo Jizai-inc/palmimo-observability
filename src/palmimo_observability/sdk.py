@@ -12,6 +12,7 @@ This is the only module that imports the OpenTelemetry SDK. It needs the
 
 from __future__ import annotations
 
+import gc
 import importlib.metadata
 import logging
 import os
@@ -277,6 +278,24 @@ def _set_global_logger_and_meter_providers(logger_provider: LoggerProvider, mete
         metrics.set_meter_provider(meter_provider)
 
 
+_heap_frozen = False
+_heap_frozen_lock = threading.Lock()
+
+
+def _freeze_startup_heap() -> None:
+    # CPython's full collection walks every tracked object, so its pause grows with the whole heap, and
+    # the exports' allocations are what start one: about 30 ms on the robot for a small app, past
+    # a 60 fps frame. Frozen objects are skipped. Only once per process: a later freeze would pin the
+    # earlier providers, which become garbage when the app replaces them.
+    global _heap_frozen
+    with _heap_frozen_lock:
+        if _heap_frozen:
+            return
+        _heap_frozen = True
+    gc.collect()  # garbage left at freeze time is never collected
+    gc.freeze()
+
+
 def configure(
     *,
     service_name: str | None = None,
@@ -301,6 +320,11 @@ def configure(
     because they can carry what users said or showed. A later ``configure()`` takes the handler over,
     :meth:`Telemetry.shutdown` removes it, and an empty tuple attaches none and removes the one an
     earlier ``configure()`` attached.
+
+    The first call in a process runs a full garbage collection and then ``gc.freeze()``: the objects alive
+    at that point (imports, the providers) are left out of later full collections, which shortens their
+    pause in the control loop. Such an object that later becomes part of a garbage cycle is never freed.
+    ``gc.unfreeze()`` undoes it.
     """
     destinations = _as_destinations(to)
     resource = _build_resource(service_name, service_version, environment, resource_attributes)
@@ -343,4 +367,5 @@ def configure(
         forwarder = _sdk_logs.install(logger_provider, forward_loggers)
     else:
         _sdk_logs.detach()  # an earlier configure() must not keep forwarding into a provider the app has replaced
+    _freeze_startup_heap()
     return Telemetry(tracer_provider, logger_provider, meter_provider, destinations, forwarder)
