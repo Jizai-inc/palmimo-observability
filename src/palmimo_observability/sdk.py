@@ -290,11 +290,11 @@ def _freeze_startup_heap() -> None:
     # Only once per process: a later freeze would pin the earlier providers, which become garbage when the
     # app replaces them.
     global _heap_frozen
-    with _heap_frozen_lock:
+    with _heap_frozen_lock:  # held through the freeze: a concurrent setup must not return before it
         if _heap_frozen:
             return
+        gc.freeze()
         _heap_frozen = True
-    gc.freeze()
 
 
 def configure(
