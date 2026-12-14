@@ -183,6 +183,8 @@ sending to `DeviceCollector()`. If a global tracer provider already exists, no a
 and meter providers are preserved during setup. Providing any provider argument also skips automatic setup for that class. Without the `sdk`
 extra, automatic setup logs once at DEBUG and instrumentation remains a no-op.
 
+The first setup in a process, automatic or `configure()`, ends with `gc.freeze()`, so a full garbage collection no longer walks the objects alive at startup and pauses the control loop for much less. An object alive at that point that later becomes part of a garbage cycle is never freed, together with what it then references, including objects created later; call `gc.unfreeze()` to undo the freeze.
+
 `service.name` comes from an explicit `service_name`, then `resource_attributes["service.name"]`,
 then `PALMIMO_SERVICE_NAME` (Portal sets this to the
 application id `<namespace>.<name>`), then `unknown_service:<script name>` from `sys.argv[0]`. If no script

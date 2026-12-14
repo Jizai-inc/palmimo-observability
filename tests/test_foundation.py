@@ -217,3 +217,29 @@ def test_internal_modules_import_without_the_sdk(module: str) -> None:
         assert "opentelemetry.sdk" not in sys.modules
     """)
     assert result.returncode == 0, result.stderr
+
+
+@pytest.mark.parametrize(
+    "first_setup",
+    [
+        "configure(to=LocalFiles(output_dir=out / '1'))",
+        "InstrumentedPalmimo(handle_sigterm=False)",  # the automatic setup, with no configure() call
+    ],
+)
+def test_first_setup_freezes_the_heap_once(tmp_path: Path, first_setup: str) -> None:
+    """Full collections skip what was alive at the first setup, and a later configure() does not freeze again."""
+    result = run_isolated(f"""
+        import gc
+        from pathlib import Path
+        from palmimo_observability import InstrumentedPalmimo
+        from palmimo_observability.sdk import LocalFiles, configure
+        out = Path({str(tmp_path)!r})
+        class Node: pass
+        before = Node()
+        {first_setup}
+        assert not any(o is before for o in gc.get_objects()), "full collections still scan the startup heap"
+        after = Node()
+        configure(to=LocalFiles(output_dir=out / "2")).shutdown()
+        assert any(o is after for o in gc.get_objects()), "a later configure() froze the heap again"
+    """)
+    assert result.returncode == 0, result.stderr
