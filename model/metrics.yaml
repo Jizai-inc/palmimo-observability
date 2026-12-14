@@ -52,6 +52,32 @@ metrics:
         requirement_level: required
       - ref: hw.type
         requirement_level: required
+  - name: palmimo.servo.velocity
+    brief: "Measured angular speed magnitude per export interval, in degrees per second; the direction is dropped, as for current. Per interval (15 seconds with DeviceCollector). Only emitted with a servo driver whose reads return velocity (palmimo-sdk with velocity/pwm in ServoTelemetry)."
+    instrument: histogram
+    unit: deg/s
+    stability: development
+    requirement_level: recommended
+    annotations:
+      python: {name: SERVO_VELOCITY, member_of: Metric}
+    attributes:
+      - ref: hw.id
+        requirement_level: required
+      - ref: hw.type
+        requirement_level: required
+  - name: palmimo.servo.pwm
+    brief: "Output PWM magnitude per export interval, in percent of full scale: a load indicator. Per interval (15 seconds with DeviceCollector). Only emitted with a servo driver whose reads return pwm (palmimo-sdk with velocity/pwm in ServoTelemetry)."
+    instrument: histogram
+    unit: "%"
+    stability: development
+    requirement_level: recommended
+    annotations:
+      python: {name: SERVO_PWM, member_of: Metric}
+    attributes:
+      - ref: hw.id
+        requirement_level: required
+      - ref: hw.type
+        requirement_level: required
   - name: palmimo.servo.position
     brief: "Measured position, in degrees from the servo's neutral tick: (tick - 2048) * 360 / 4096. The servo's own coordinates: the sign of a joint's direction differs between left and right legs. The last reading, kept after reads stop (disconnect, torque off, a silent servo)."
     instrument: gauge

@@ -1,5 +1,6 @@
 """Step 5b: servo metrics from the driver, fed only by reads the SDK already makes."""
 
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -123,6 +124,41 @@ def test_gauges_are_set_once_a_second_per_motor_and_histograms_every_read(
     assert (temperature[servo("leg_1_yaw")].value, temperature[servo("leg_2_yaw")].value) == (40, 50)
     assert at_one["hw.temperature"][servo("leg_1_yaw")].value == 42
     assert at_one["palmimo.servo.current"][servo("leg_1_yaw")].count == 1  # histograms are delta, one read each time
+
+
+@pytest.mark.parametrize(
+    ("metric", "field", "readings", "expected"),
+    [
+        ("palmimo.servo.velocity", "velocity", (-90.5, 20.0), (90.5, 20.0)),
+        ("palmimo.servo.pwm", "pwm", (-35.0, 10.0), (35.0, 10.0)),
+    ],
+)
+def test_velocity_and_pwm_are_recorded_as_magnitudes(
+    bus: MeteredDriver,
+    metric_reader: InMemoryMetricReader,
+    metric: str,
+    field: str,
+    readings: tuple[float, float],
+    expected: tuple[float, float],
+) -> None:
+    bus.next_read = ServoTelemetry(**{field: {"leg_1_yaw": readings[0], "leg_2_yaw": readings[1]}})
+    bus.read_telemetry(["leg_1_yaw", "leg_2_yaw"])
+
+    recorded = points(metric_reader, metric)
+    assert (recorded[servo("leg_1_yaw")].max, recorded[servo("leg_2_yaw")].max) == expected
+
+
+def test_telemetry_without_velocity_or_pwm_still_records_the_other_metrics(
+    meter_provider: MeterProvider, metric_reader: InMemoryMetricReader
+) -> None:
+    older = SimpleNamespace(  # a ServoTelemetry from a palmimo-sdk that predates velocity and pwm
+        temperature={"leg_1_yaw": 40}, voltage={"leg_1_yaw": 7.4}, current={"leg_1_yaw": 10}, position={}
+    )
+    _metrics.ServoMetrics(meter_provider.get_meter("t")).record_telemetry(older)  # type: ignore[arg-type]
+
+    data = collect(metric_reader)
+    assert "palmimo.servo.current" in data
+    assert not {"palmimo.servo.velocity", "palmimo.servo.pwm"} & data.keys()
 
 
 @pytest.mark.parametrize(

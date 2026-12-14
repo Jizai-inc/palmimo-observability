@@ -413,7 +413,7 @@ wheels = [
 
 [[package]]
 name = "palmimo-observability"
-version = "0.1.0"
+version = "0.2.0"
 source = { editable = "." }
 dependencies = [
     { name = "opentelemetry-api" },
@@ -443,7 +443,7 @@ requires-dist = [
     { name = "opentelemetry-exporter-otlp-json-file", marker = "extra == 'sdk'", specifier = "~=0.66b2" },
     { name = "opentelemetry-exporter-otlp-json-http", marker = "extra == 'sdk'", specifier = "~=0.66b2" },
     { name = "opentelemetry-sdk", marker = "extra == 'sdk'", specifier = "~=1.45.2" },
-    { name = "palmimo-sdk", extras = ["agent"], specifier = ">=0.1.5,<0.2" },
+    { name = "palmimo-sdk", extras = ["agent"], specifier = ">=0.1.6,<0.2" },
 ]
 provides-extras = ["sdk"]
 
@@ -459,14 +459,14 @@ dev = [
 
 [[package]]
 name = "palmimo-sdk"
-version = "0.1.5"
+version = "0.1.6"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "pyserial" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/b4/da/3c208b479a7ba234b24e6228d62c61c6cf3f4afe02f89a75f9e8cdc3ef26/palmimo_sdk-0.1.5.tar.gz", hash = "sha256:90d7d23ba7233bf71259c3136c09e81cd3258be639e935dcea6b741b7b9a9e34", size = 459188, upload-time = "2026-11-29T17:07:51.59Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/27/46/c9409afefa2e2b12cb1fbfe01ae934c92f49958c2b868b8bc8c61a6c546a/palmimo_sdk-0.1.6.tar.gz", hash = "sha256:9449973eff299b5c24ade0d2caad258a43de86e3a91d2c384dccfd3da3126254", size = 462724, upload-time = "2026-12-14T05:20:07.708Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/03/7a/519db005ce25faa67694a213f4847f23f58b3829da739baa26d6f69b2d46/palmimo_sdk-0.1.5-py3-none-any.whl", hash = "sha256:392247fe871292313637167e57d7b79001927bea440c82d4f5919a96779b6c1e", size = 293786, upload-time = "2026-11-29T17:07:50.026Z" },
+    { url = "https://files.pythonhosted.org/packages/a0/7f/ddb5d5c3c8b8f0a7eb7914d5a1f68782fcf029c1c566c44da4611052b782/palmimo_sdk-0.1.6-py3-none-any.whl", hash = "sha256:dfe28cce4452edfc78b079400acaee52e640c97e54140ec3000dbd40651b381b", size = 295790, upload-time = "2026-12-14T05:20:06.19Z" },
 ]
 
 [package.optional-dependencies]

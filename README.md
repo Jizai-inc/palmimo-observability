@@ -102,7 +102,7 @@ Package releases use `v*` tags and are separate from telemetry schema releases (
 Tests marked `hardware` need a real robot and are skipped by default. Copy the repo to the robot, put the robot on the floor, then run on the robot:
 
 ```bash
-uv run --extra sdk --with "palmimo-sdk[hardware]==0.1.5" pytest -m hardware
+uv run --extra sdk --with "palmimo-sdk[hardware]==0.1.6" pytest -m hardware
 ```
 
 | Option | Adds |
@@ -117,7 +117,7 @@ The telemetry files from the run are kept; their folder is printed at the end.
 For checks a person has to do (watching the motions, pulling a cable), record a session and keep the files:
 
 ```bash
-uv run --extra sdk --with "palmimo-sdk[hardware]==0.1.5" python scripts/record_session.py --hold 30
+uv run --extra sdk --with "palmimo-sdk[hardware]==0.1.6" python scripts/record_session.py --hold 30
 ```
 
 ### Adding a Name
@@ -219,11 +219,11 @@ Both destinations send histograms as deltas, so each data point's min / max cove
 | `environment` | `None` | For example `dev` or `demo` |
 | `to` | `DeviceCollector()` | One destination or a list |
 | `resource_attributes` | `None` | Extra attributes on every record |
-| `set_global` | `False` | Also install as the global OpenTelemetry providers, only if none are set yet |
+| `set_global` | `None` | Also install as the global OpenTelemetry providers, only if none are set yet (a warning is logged when one already is). `None` means `True` when `service_name` is given, `False` otherwise |
 
 When configuring explicitly, call `telemetry.shutdown()` before exit so buffered records are written. Automatically created providers flush at process exit.
 
-Without `set_global=True`, pass the providers to each class and helper yourself, for example `InstrumentedPalmimo(tracer_provider=telemetry.tracer_provider, logger_provider=telemetry.logger_provider)` and `InstrumentedDynamixelDriver(port=..., logger_provider=telemetry.logger_provider, meter_provider=telemetry.meter_provider)`.
+Without the globals installed (`set_global=False`, or no `service_name`), pass the providers to each class and helper yourself, for example `InstrumentedPalmimo(tracer_provider=telemetry.tracer_provider, logger_provider=telemetry.logger_provider)` and `InstrumentedDynamixelDriver(port=..., logger_provider=telemetry.logger_provider, meter_provider=telemetry.meter_provider)`.
 
 If your application already sets up OpenTelemetry, skip `configure()`. Everything uses your global providers.
 
@@ -369,6 +369,8 @@ Driver events from a frame join that frame's motion span.
 | `palmimo.servo.goal_position` | Gauge | `deg` | `hw.id`, `hw.type` | Goal position, in degrees from the servo's neutral tick, same coordinates as palmimo.servo.position. The value the driver was last told to write (clamped to the safe range; before a wave arm's smoothing filter), set at the time of the measured reading. The last reading, kept after reads stop (disconnect, torque off, a silent servo). |
 | `palmimo.servo.position` | Gauge | `deg` | `hw.id`, `hw.type` | Measured position, in degrees from the servo's neutral tick: (tick - 2048) * 360 / 4096. The servo's own coordinates: the sign of a joint's direction differs between left and right legs. The last reading, kept after reads stop (disconnect, torque off, a silent servo). |
 | `palmimo.servo.position_difference` | Histogram | `deg` | `hw.id`, `hw.type`, `palmimo.motion.name`, `palmimo.servo.direction` | Magnitude of goal minus measured position per export interval, in degrees: a stuck or lagging joint. Not recorded for a servo whose torque is off or that reports a hardware error. Large on an axis whose gain was lowered (after an overload guard's soft return, or a failed cleanup after limp). |
+| `palmimo.servo.pwm` | Histogram | `%` | `hw.id`, `hw.type` | Output PWM magnitude per export interval, in percent of full scale: a load indicator. Per interval (15 seconds with DeviceCollector). Only emitted with a servo driver whose reads return pwm (palmimo-sdk with velocity/pwm in ServoTelemetry). |
+| `palmimo.servo.velocity` | Histogram | `deg/s` | `hw.id`, `hw.type` | Measured angular speed magnitude per export interval, in degrees per second; the direction is dropped, as for current. Per interval (15 seconds with DeviceCollector). Only emitted with a servo driver whose reads return velocity (palmimo-sdk with velocity/pwm in ServoTelemetry). |
 | `palmimo.servo.voltage` | Histogram | `V` | `hw.id`, `hw.type` | Input voltage per export interval, in V. The hw.voltage gauge reports the last reading. |
 <!-- endweaver -->
 
@@ -400,4 +402,4 @@ with span("palmimo.app.parse") as s:
 
 - **No extra servo reads.** Events come from values the SDK already reads.
 - **Telemetry never breaks the robot.** Errors inside the library, including a span processor in your own provider failing when a span starts or ends, are logged at DEBUG and ignored. Results and exceptions from the SDK reach your code unchanged.
-- **Instrumentation classes declare telemetry.** Without provider arguments, creating a class automatically configures `DeviceCollector()` once if no global tracer provider exists. Existing globals are never replaced. Function helpers never trigger setup, and explicit `configure()` installs globals only with `set_global=True`.
+- **Instrumentation classes declare telemetry.** Without provider arguments, creating a class automatically configures `DeviceCollector()` once if no global tracer provider exists. Existing globals are never replaced. Function helpers never trigger setup, and explicit `configure()` installs globals when given a `service_name` or `set_global=True`.

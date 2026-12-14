@@ -41,6 +41,16 @@ _robots: weakref.WeakSet[_Closable] = weakref.WeakSet()
 _lock = threading.Lock()
 _atexit_registered = False
 _sigterm_installed = False
+_closed_providers: weakref.WeakSet[object] = weakref.WeakSet()
+
+
+def mark_closed(provider: object) -> None:
+    """Record that the application shut *provider* down: the exit flush must not flush it again."""
+    _closed_providers.add(provider)
+
+
+def is_closed(provider: object) -> bool:
+    return provider in _closed_providers
 
 
 def register(robot: _Closable, *, handle_sigterm: bool) -> None:
@@ -106,6 +116,7 @@ def _flush(robot: _Closable, timeout_millis: int) -> None:
 
 @never_raises
 def _flush_metrics(timeout_millis: int) -> None:
-    force_flush = getattr(metrics.get_meter_provider(), "force_flush", None)
-    if callable(force_flush):
+    provider = metrics.get_meter_provider()
+    force_flush = getattr(provider, "force_flush", None)
+    if callable(force_flush) and not is_closed(provider):
         force_flush(timeout_millis)

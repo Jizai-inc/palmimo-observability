@@ -217,7 +217,7 @@ class InstrumentedPalmimo(Palmimo):
             if not remaining_millis:
                 break
             force_flush = getattr(provider, "force_flush", None)  # the API's no-op providers have none
-            if id(provider) not in flushed and callable(force_flush):
+            if id(provider) not in flushed and callable(force_flush) and not _shutdown.is_closed(provider):
                 flushed.add(id(provider))
                 force_flush(remaining_millis)
 
