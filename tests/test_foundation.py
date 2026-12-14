@@ -16,7 +16,9 @@ SRC = Path(__file__).resolve().parents[1] / "src" / "palmimo_observability"
 
 def run_isolated(code: str) -> subprocess.CompletedProcess[str]:
     """Run in a fresh interpreter: OTel globals can only be set once per process."""
-    return subprocess.run([sys.executable, "-c", textwrap.dedent(code)], capture_output=True, text=True, check=False)
+    return subprocess.run(
+        [sys.executable, "-c", textwrap.dedent(code)], capture_output=True, text=True, check=False, timeout=30
+    )
 
 
 def test_only_sdk_py_imports_the_otel_sdk() -> None:
@@ -219,21 +221,45 @@ def test_internal_modules_import_without_the_sdk(module: str) -> None:
     assert result.returncode == 0, result.stderr
 
 
-def test_configure_collects_the_garbage_then_freezes_the_heap_once(tmp_path: Path) -> None:
-    """Full collections skip what was alive at the first configure(); garbage is collected, not pinned."""
+@pytest.mark.parametrize(
+    "first_setup",
+    [
+        "configure(to=LocalFiles(output_dir=out / '1'))",
+        "InstrumentedPalmimo(handle_sigterm=False)",  # the automatic setup, with no configure() call
+    ],
+)
+def test_first_setup_collects_the_garbage_then_freezes_the_heap_once(tmp_path: Path, first_setup: str) -> None:
+    """Full collections skip what was alive at the first setup; garbage is collected, not pinned."""
     result = run_isolated(f"""
         import gc, weakref
+        from pathlib import Path
+        from palmimo_observability import InstrumentedPalmimo
         from palmimo_observability.sdk import LocalFiles, configure
-        gc.disable()  # only configure() may collect the cycle below
+        out = Path({str(tmp_path)!r})
+        gc.disable()  # only the setup may collect the cycle below
         class Node: pass
         before = Node()
         cycle = Node(); cycle.me = cycle; cycle_ref = weakref.ref(cycle); del cycle
-        first = configure(to=LocalFiles(output_dir={str(tmp_path / "1")!r}))
-        assert cycle_ref() is None, "garbage alive at configure() was frozen instead of collected"
+        {first_setup}
+        assert cycle_ref() is None, "garbage alive at setup was frozen instead of collected"
         assert not any(o is before for o in gc.get_objects()), "full collections still scan the startup heap"
         after = Node()
-        second = configure(to=LocalFiles(output_dir={str(tmp_path / "2")!r}))
+        configure(to=LocalFiles(output_dir=out / "2")).shutdown()
         assert any(o is after for o in gc.get_objects()), "a later configure() froze the heap again"
-        first.shutdown(); second.shutdown()
+    """)
+    assert result.returncode == 0, result.stderr
+
+
+def test_instrumentation_built_by_a_finalizer_during_automatic_setup_does_not_hang() -> None:
+    result = run_isolated("""
+        import gc
+        from palmimo_observability import InstrumentedPalmimo
+        gc.disable()
+        built = []
+        class BuildsWhenCollected:
+            def __del__(self): built.append(InstrumentedPalmimo(handle_sigterm=False))
+        cycle = BuildsWhenCollected(); cycle.me = cycle; del cycle
+        InstrumentedPalmimo(handle_sigterm=False)
+        assert built, "the setup did not collect the cycle"
     """)
     assert result.returncode == 0, result.stderr

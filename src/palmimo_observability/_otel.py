@@ -26,7 +26,9 @@ def get_meter(meter_provider: metrics.MeterProvider | None = None) -> metrics.Me
     return metrics.get_meter(SCOPE_NAME, __version__, meter_provider=meter_provider, schema_url=SCHEMA_URL)
 
 
-_auto_configure_lock = threading.Lock()
+# Reentrant: configure() runs a garbage collection, and a finalizer that builds instrumentation comes back
+# here on the same thread.
+_auto_configure_lock = threading.RLock()
 _auto_configure_attempted = False
 
 

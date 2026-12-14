@@ -321,10 +321,11 @@ def configure(
     :meth:`Telemetry.shutdown` removes it, and an empty tuple attaches none and removes the one an
     earlier ``configure()`` attached.
 
-    The first call in a process runs a full garbage collection and then ``gc.freeze()``: the objects alive
-    at that point (imports, the providers) are left out of later full collections, which shortens their
-    pause in the control loop. Such an object that later becomes part of a garbage cycle is never freed.
-    ``gc.unfreeze()`` undoes it.
+    The first call in a process, including the automatic setup an instrumentation class runs, collects the
+    garbage and then calls ``gc.freeze()``: the objects alive at that point (imports, the providers) are left
+    out of later full collections, which shortens their pause in the control loop. Such an object that later
+    becomes part of a garbage cycle is never freed, so at most the heap of that moment stays; objects created
+    afterwards are collected as usual. ``gc.unfreeze()`` undoes it.
     """
     destinations = _as_destinations(to)
     resource = _build_resource(service_name, service_version, environment, resource_attributes)
