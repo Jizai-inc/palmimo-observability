@@ -97,13 +97,14 @@ def record_span(
 ) -> None:
     """Record an interval that has already ended as one span, under the active span if any.
 
-    Times are epoch nanoseconds. Sets ``palmimo.outcome`` to ``completed``. Never raises.
+    Times are epoch nanoseconds. An end before the start is recorded as a zero-duration span.
+    Sets ``palmimo.outcome`` to ``completed``. Never raises.
     """
     s = start_detached_span(get_tracer(tracer_provider), name, _clean(attributes), kind=kind, start_time=start_time)
     if s is None:
         return
     record_outcome(s, Outcome.COMPLETED)
-    s.end(end_time=end_time)
+    s.end(end_time=max(start_time, end_time))
 
 
 @overload

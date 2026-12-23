@@ -83,6 +83,21 @@ def test_record_span_exports_completed_interval_under_active_span(
         assert dict(child.attributes) == {"palmimo.app.input": "audio", "palmimo.outcome": "completed"}
 
 
+def test_record_span_exports_zero_duration_when_end_precedes_start(
+    tracer_provider: TracerProvider, span_exporter: InMemorySpanExporter
+) -> None:
+    start = 1_700_000_000_000_000_001
+    record_span(
+        "palmimo.app.utterance",
+        start_time=start,
+        end_time=start - 250_000_000,
+        tracer_provider=tracer_provider,
+    )
+
+    recorded = finished(span_exporter, "palmimo.app.utterance")
+    assert recorded.start_time == recorded.end_time == start
+
+
 def test_span_exception_records_class_name_only_and_reraises(
     tracer_provider: TracerProvider, span_exporter: InMemorySpanExporter
 ) -> None:
