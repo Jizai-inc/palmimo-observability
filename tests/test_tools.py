@@ -1,4 +1,5 @@
 import asyncio
+import inspect
 from typing import ClassVar
 
 import pytest
@@ -226,3 +227,16 @@ async def test_cancel_event_goes_to_the_running_call_when_calls_overlap(
     for call_id in ("first", "second"):
         assert spans[call_id].attributes["palmimo.outcome"] == "cancelled", call_id
         assert [e.name for e in spans[call_id].events] == ["palmimo.tool.cancel_requested"], call_id
+
+
+@pytest.mark.skipif(
+    "display_locale" not in inspect.signature(AgentToolSet.__init__).parameters,
+    reason="palmimo-sdk before 0.2 has no display options",
+)
+def test_display_options_reach_the_sdk_toolset() -> None:
+    robot = Palmimo()
+    options = {"display_tags": ["greeting"], "display_locale": "ja"}
+
+    instrumented = InstrumentedToolSet(robot, **options)
+
+    assert instrumented.to_openai_tools() == AgentToolSet(robot, **options).to_openai_tools()
