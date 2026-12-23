@@ -7,7 +7,7 @@ only use existing providers. Explicit setup lives in :mod:`palmimo_observability
 """
 
 from ._version import __version__
-from .api import emit_app_event, span, traced
+from .api import emit_app_event, record_span, span, traced
 from .driver import InstrumentedDynamixelDriver, ServoDriverTelemetry
 from .facade import InstrumentedPalmimo
 from .tools import InstrumentedToolSet
@@ -19,6 +19,7 @@ __all__ = [
     "ServoDriverTelemetry",
     "__version__",
     "emit_app_event",
+    "record_span",
     "span",
     "traced",
 ]

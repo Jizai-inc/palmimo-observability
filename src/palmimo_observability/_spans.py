@@ -56,12 +56,13 @@ def _exit(manager: AbstractContextManager[Span], exc: BaseException | None) -> N
 
 
 @never_raises
-def start_detached_span(tracer: trace.Tracer, name: str, attributes: dict[str, Any]) -> Span | None:
+def start_detached_span(tracer: trace.Tracer, name: str, attributes: dict[str, Any], **options: Any) -> Span | None:
     """Start a span that is not made current and outlives this call; ``None`` if the start failed.
 
     For spans whose start and end happen in different calls (``palmimo.motion``). The caller ends it.
+    *options* override :data:`SPAN_OPTIONS` and may carry ``start_time``.
     """
-    return tracer.start_span(name, attributes=attributes, **SPAN_OPTIONS)
+    return tracer.start_span(name, attributes=attributes, **{**SPAN_OPTIONS, **options})
 
 
 @never_raises
