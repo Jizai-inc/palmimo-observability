@@ -62,9 +62,11 @@ attributes:
   - key: palmimo.servo.direction
     type:
       members:
-        - {id: positive, value: positive, brief: The goal position is above the measured position (a difference of 0 counts here)., stability: development, annotations: {python: {name: POSITIVE}}}
-        - {id: negative, value: negative, brief: The goal position is below the measured position., stability: development, annotations: {python: {name: NEGATIVE}}}
-    brief: Sign of goal minus measured position, in the servo's own coordinates.
+        - {id: positive, value: positive, brief: The reference position is greater than or equal to the measured position., stability: development, annotations: {python: {name: POSITIVE}}}
+        - {id: negative, value: negative, brief: The reference position is less than the measured position., stability: development, annotations: {python: {name: NEGATIVE}}}
+    brief: >-
+      Sign of the reference position minus measured position in the servo's own coordinates.
+      The reference is the goal position for palmimo.servo.position_difference and Position_Trajectory for palmimo.servo.trajectory_difference.
     stability: development
     annotations:
       python: {enum: ServoDirection}
