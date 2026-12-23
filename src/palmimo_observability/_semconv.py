@@ -1,7 +1,7 @@
 # Generated from model/ by scripts/generate_semconv.sh. Do not edit.
 from typing import Final
 
-SCHEMA_URL: Final = "https://palmimo.dev/schemas/observability/0.3.0"
+SCHEMA_URL: Final = "https://palmimo.dev/schemas/observability/0.4.0"
 
 DEPLOYMENT_ENVIRONMENT_NAME: Final = "deployment.environment.name"
 ERROR_TYPE: Final = "error.type"
@@ -106,6 +106,7 @@ class Metric:
     SERVO_POSITION: Final = "palmimo.servo.position"
     SERVO_POSITION_DIFFERENCE: Final = "palmimo.servo.position_difference"
     SERVO_PWM: Final = "palmimo.servo.pwm"
+    SERVO_TRAJECTORY_DIFFERENCE: Final = "palmimo.servo.trajectory_difference"
     SERVO_VELOCITY: Final = "palmimo.servo.velocity"
     SERVO_VOLTAGE: Final = "palmimo.servo.voltage"
 

@@ -266,6 +266,59 @@ def test_motion_name_is_attached_only_when_the_facade_provides_it(
     assert {dict(key).get("palmimo.motion.name") for key in recorded} == {None, "forward"}
 
 
+@pytest.mark.parametrize(
+    ("trajectory", "measured", "direction", "degrees"),
+    [(2148, 2048, "positive", 8.7890625), (0, 100, "negative", 8.7890625), (2048, 2048, "positive", 0.0)],
+)
+def test_trajectory_difference_is_recorded_with_its_direction(
+    meter_provider: MeterProvider,
+    metric_reader: InMemoryMetricReader,
+    trajectory: int,
+    measured: int,
+    direction: str,
+    degrees: float,
+) -> None:
+    read = SimpleNamespace(
+        temperature={},
+        voltage={},
+        current={},
+        position={"leg_1_yaw": measured},
+        position_trajectory={"leg_1_yaw": trajectory},
+    )
+    metrics = _metrics.ServoMetrics(meter_provider.get_meter("t"))
+    metrics.record_telemetry(read, {"leg_1_yaw": 2248}, motion="forward")  # type: ignore[arg-type]
+
+    recorded = points(metric_reader, "palmimo.servo.trajectory_difference")
+    assert {key: (point.count, point.sum) for key, point in recorded.items()} == {
+        servo("leg_1_yaw", **{"palmimo.servo.direction": direction, "palmimo.motion.name": "forward"}): (1, degrees)
+    }
+
+
+@pytest.mark.parametrize(
+    ("goals", "no_difference", "trajectory_fields"),
+    [
+        pytest.param({}, (), {"position_trajectory": {"leg_1_yaw": 2148}}, id="torque-off"),
+        pytest.param({"leg_1_yaw": 2248}, ("leg_1_yaw",), {"position_trajectory": {"leg_1_yaw": 2148}}, id="excluded"),
+        pytest.param({"leg_1_yaw": 2248}, (), {}, id="older-sdk"),
+        pytest.param({"leg_1_yaw": 2248}, (), {"position_trajectory": {"leg_2_yaw": 2148}}, id="missing-motor"),
+    ],
+)
+def test_trajectory_difference_requires_an_eligible_motor_with_a_trajectory(
+    meter_provider: MeterProvider,
+    metric_reader: InMemoryMetricReader,
+    goals: dict[str, int],
+    no_difference: tuple[str, ...],
+    trajectory_fields: dict[str, dict[str, int]],
+) -> None:
+    read = SimpleNamespace(temperature={}, voltage={}, current={}, position={"leg_1_yaw": 2048}, **trajectory_fields)
+    metrics = _metrics.ServoMetrics(meter_provider.get_meter("t"))
+    metrics.record_telemetry(read, goals, no_difference=no_difference)  # type: ignore[arg-type]
+
+    data = collect(metric_reader)
+    assert "palmimo.servo.trajectory_difference" not in data
+    assert data["palmimo.servo.position"][servo("leg_1_yaw")].value == 0.0
+
+
 # --- hw.errors ----------------------------------------------------------------------
 
 

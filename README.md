@@ -31,7 +31,7 @@ OpenTelemetry instrumentation for the Palmimo SDK. It records what the robot doe
 | `facade.py` | `InstrumentedPalmimo`: spans for robot methods, plus safety and connection events |
 | `tools.py` | `InstrumentedToolSet`: one span per agent tool call |
 | `driver.py` | `InstrumentedDynamixelDriver` and the `ServoDriverTelemetry` mixin: servo fault events |
-| `api.py` | `span()`, `@traced` and `emit_app_event()` for your own code |
+| `api.py` | `span()`, `record_span()`, `@traced` and `emit_app_event()` for your own code |
 | `sdk.py` | `configure()` and the destinations `LocalFiles` and `DeviceCollector` |
 | `_observer.py` | Turns per-frame robot state changes into events |
 | `_attributes.py` | Every span name, event name and attribute key; re-exports `_semconv.py` |
@@ -300,8 +300,20 @@ emit_app_event("palmimo.app.state_changed", attributes={"palmimo.app.state": "li
 | Helper | Records |
 | --- | --- |
 | `span()` | A span with the attributes you pass, and whether it completed, failed or was cancelled |
+| `record_span()` | An already-finished interval, recorded as a completed child of the current span if one is active |
 | `@traced` | The same, for every call. Default name: `palmimo.app.<function name>`. Works on `async def` |
 | `emit_app_event()` | An event linked to the current span. `severity` is `"info"`, `"warn"` or `"error"` |
+
+Pass `start_time` to `span()` when work is still in progress but began earlier. Use `record_span()` when you already have both timestamps. Both helpers take Unix epoch nanoseconds, as returned by `time.time_ns()`.
+
+```python
+from palmimo_observability import record_span, span
+
+record_span("palmimo.app.utterance", start_time=speech_start_ns, end_time=speech_end_ns)
+
+with span("palmimo.app.response", start_time=speech_end_ns):
+    play_first_audio()
+```
 
 Attribute values must be strings, booleans, numbers or lists of one of those. Other values are dropped.
 
@@ -372,6 +384,7 @@ Driver events from a frame join that frame's motion span.
 | `palmimo.servo.position` | Gauge | `deg` | `hw.id`, `hw.type` | Measured position, in degrees from the servo's neutral tick: (tick - 2048) * 360 / 4096. The servo's own coordinates: the sign of a joint's direction differs between left and right legs. The last reading, kept after reads stop (disconnect, torque off, a silent servo). |
 | `palmimo.servo.position_difference` | Histogram | `deg` | `hw.id`, `hw.type`, `palmimo.motion.name`, `palmimo.servo.direction` | Magnitude of goal minus measured position per export interval, in degrees: a stuck or lagging joint. Not recorded for a servo whose torque is off or that reports a hardware error. Large on an axis whose gain was lowered (after an overload guard's soft return, or a failed cleanup after limp). |
 | `palmimo.servo.pwm` | Histogram | `%` | `hw.id`, `hw.type` | Output PWM magnitude per export interval, in percent of full scale: a load indicator. Per interval (15 seconds with DeviceCollector). Only emitted with a servo driver whose reads return pwm (palmimo-sdk with velocity/pwm in ServoTelemetry). |
+| `palmimo.servo.trajectory_difference` | Histogram | `deg` | `hw.id`, `hw.type`, `palmimo.motion.name`, `palmimo.servo.direction` | Magnitude of Position_Trajectory minus measured position per export interval, in degrees. Measures the servo's tracking error without the intentional lag of its motion profile. Uses the same recording conditions as palmimo.servo.position_difference and requires a Position_Trajectory reading for the servo. |
 | `palmimo.servo.velocity` | Histogram | `deg/s` | `hw.id`, `hw.type` | Measured angular speed magnitude per export interval, in degrees per second; the direction is dropped, as for current. Per interval (15 seconds with DeviceCollector). Only emitted with a servo driver whose reads return velocity (palmimo-sdk with velocity/pwm in ServoTelemetry). |
 | `palmimo.servo.voltage` | Histogram | `V` | `hw.id`, `hw.type` | Input voltage per export interval, in V. The hw.voltage gauge reports the last reading. |
 <!-- endweaver -->

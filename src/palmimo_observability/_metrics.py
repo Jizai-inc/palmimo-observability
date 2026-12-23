@@ -35,7 +35,7 @@ class ServoMetrics:
     Gauges are synchronous: each read sets the motor's value and the SDK exports the last
     one, so an idle robot keeps reporting its last reading. A motor missing from a read
     gets no value: the SDK treats it as unknown, not zero. Histograms hold one export interval
-    (the exporters send them as deltas); the voltage and position-difference ones keep only
+    (the exporters send them as deltas); the voltage and difference histograms keep only
     count, sum, min and max, which is what a spike or a stuck joint needs.
     """
 
@@ -62,6 +62,12 @@ class ServoMetrics:
             Metric.SERVO_POSITION_DIFFERENCE,
             unit="deg",
             description="Magnitude of goal minus measured servo position per export interval",
+            explicit_bucket_boundaries_advisory=[],
+        )
+        self._trajectory_difference = meter.create_histogram(
+            Metric.SERVO_TRAJECTORY_DIFFERENCE,
+            unit="deg",
+            description="Magnitude of trajectory minus measured servo position per export interval",
             explicit_bucket_boundaries_advisory=[],
         )
         self._velocity = meter.create_histogram(
@@ -130,6 +136,7 @@ class ServoMetrics:
             self._velocity.record(abs(speed), self._servo(motor))
         for motor, duty in getattr(read, "pwm", {}).items():
             self._pwm.record(abs(duty), self._servo(motor))
+        trajectories = getattr(read, "position_trajectory", {})
         for motor, tick in read.position.items():
             goal = None if goals is None else goals.get(motor)
             if motor in due:
@@ -141,6 +148,12 @@ class ServoMetrics:
                 self._position_difference.record(
                     abs(goal - tick) * DEG_PER_TICK, self._difference(motor, direction, motion)
                 )
+                trajectory = trajectories.get(motor)
+                if trajectory is not None:
+                    direction = attrs.ServoDirection.POSITIVE if trajectory >= tick else attrs.ServoDirection.NEGATIVE
+                    self._trajectory_difference.record(
+                        abs(trajectory - tick) * DEG_PER_TICK, self._difference(motor, direction, motion)
+                    )
 
     def _gauges_due(self, motors: Collection[str]) -> set[str]:
         """The motors whose gauges to set now: at most once per :data:`GAUGE_MIN_INTERVAL_S` each."""
