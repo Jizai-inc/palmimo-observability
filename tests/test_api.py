@@ -1,9 +1,12 @@
 """Step 6: span(), @traced and emit_app_event for application code."""
 
 import asyncio
+import time
+from contextlib import nullcontext
 from typing import Any
 
 import pytest
+from opentelemetry.sdk import trace as sdk_trace
 from opentelemetry.sdk._logs import LoggerProvider
 from opentelemetry.sdk._logs.export import InMemoryLogRecordExporter
 from opentelemetry.sdk.trace import ReadableSpan, TracerProvider
@@ -58,6 +61,26 @@ def test_span_uses_given_start_time(tracer_provider: TracerProvider, span_export
         pass
 
     assert finished(span_exporter, "palmimo.app.response").start_time == start
+
+
+@pytest.mark.parametrize("error", [None, ValueError, asyncio.CancelledError])
+def test_span_exports_zero_duration_when_clock_precedes_start(
+    error: type[BaseException] | None,
+    monkeypatch: pytest.MonkeyPatch,
+    tracer_provider: TracerProvider,
+    span_exporter: InMemorySpanExporter,
+) -> None:
+    start = 1_700_000_000_000_000_001
+    monkeypatch.setattr(time, "time_ns", lambda: start - 1)
+    monkeypatch.setattr(sdk_trace, "time_ns", time.time_ns)
+
+    with pytest.raises(error) if error else nullcontext():
+        with span("palmimo.app.response", start_time=start, tracer_provider=tracer_provider):
+            if error is not None:
+                raise error()
+
+    recorded = finished(span_exporter, "palmimo.app.response")
+    assert recorded.start_time == recorded.end_time == start
 
 
 def test_record_span_exports_completed_interval_under_active_span(
