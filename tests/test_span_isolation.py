@@ -15,7 +15,7 @@ from opentelemetry.sdk.trace import ReadableSpan, Span, SpanProcessor, TracerPro
 from palmimo_sdk import MotionCancelled, Palmimo
 
 import palmimo_observability
-from palmimo_observability import InstrumentedPalmimo, InstrumentedToolSet, span, traced
+from palmimo_observability import InstrumentedPalmimo, InstrumentedToolSet, record_span, span, traced
 
 from .fakes import FakeDriver
 
@@ -96,6 +96,10 @@ def test_app_span_and_traced_pass_results_and_errors_through(broken_provider: Tr
         return x * 2
 
     assert double(21) == 42
+
+
+def test_record_span_does_not_raise_with_a_broken_provider(broken_provider: TracerProvider) -> None:
+    assert record_span("palmimo.app.interval", start_time=1, end_time=2, tracer_provider=broken_provider) is None
 
 
 def test_every_span_starts_through_isolated_span() -> None:

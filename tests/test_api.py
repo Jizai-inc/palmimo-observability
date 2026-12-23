@@ -10,7 +10,7 @@ from opentelemetry.sdk.trace import ReadableSpan, TracerProvider
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 from opentelemetry.trace import SpanKind, StatusCode
 
-from palmimo_observability import InstrumentedPalmimo, emit_app_event, span, traced
+from palmimo_observability import InstrumentedPalmimo, emit_app_event, record_span, span, traced
 
 SECRET = "/home/alice/recordings/2026-12-01.wav"
 
@@ -50,6 +50,37 @@ def test_span_records_completed_with_given_attributes(
         "palmimo.outcome": "completed",
     }
     assert recorded.status.status_code is StatusCode.UNSET
+
+
+def test_span_uses_given_start_time(tracer_provider: TracerProvider, span_exporter: InMemorySpanExporter) -> None:
+    start = 1_700_000_000_000_000_001
+    with span("palmimo.app.response", start_time=start, tracer_provider=tracer_provider):
+        pass
+
+    assert finished(span_exporter, "palmimo.app.response").start_time == start
+
+
+def test_record_span_exports_completed_interval_under_active_span(
+    tracer_provider: TracerProvider, span_exporter: InMemorySpanExporter
+) -> None:
+    start = 1_700_000_000_000_000_001
+    end = start + 250_000_000
+    with span("palmimo.app.turn", start_time=start - 1, tracer_provider=tracer_provider) as parent:
+        record_span(
+            "palmimo.app.utterance",
+            start_time=start,
+            end_time=end,
+            kind=SpanKind.CLIENT,
+            attributes={"palmimo.app.input": "audio"},
+            tracer_provider=tracer_provider,
+        )
+        (child,) = span_exporter.get_finished_spans()
+        assert child.name == "palmimo.app.utterance"
+        assert child.parent == parent.get_span_context()
+        assert child.context.trace_id == parent.get_span_context().trace_id
+        assert (child.start_time, child.end_time) == (start, end)
+        assert child.kind is SpanKind.CLIENT
+        assert dict(child.attributes) == {"palmimo.app.input": "audio", "palmimo.outcome": "completed"}
 
 
 def test_span_exception_records_class_name_only_and_reraises(
