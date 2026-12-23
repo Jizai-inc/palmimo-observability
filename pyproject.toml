@@ -8,7 +8,7 @@ license = "Apache-2.0"
 requires-python = ">=3.12"
 dependencies = [
     "opentelemetry-api>=1.45.2,<2",
-    "palmimo-sdk[agent]>=0.1.6,<0.2",
+    "palmimo-sdk[agent]>=0.1.6,<0.3",
 ]
 
 keywords = ["robotics", "palmimo", "opentelemetry", "observability"]
