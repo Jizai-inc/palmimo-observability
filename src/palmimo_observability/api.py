@@ -21,9 +21,10 @@ from opentelemetry.trace import Span, SpanKind
 from ._attributes import ErrorType, Outcome
 from ._events import Severity, emit_event
 from ._otel import get_event_logger, get_tracer
-from ._spans import isolated_span, record_outcome
+from ._safety import never_raises
+from ._spans import isolated_span, record_outcome, start_detached_span
 
-__all__ = ["emit_app_event", "span", "traced"]
+__all__ = ["emit_app_event", "record_span", "span", "traced"]
 
 _logger = logging.getLogger("palmimo_observability")
 
@@ -57,15 +58,22 @@ def span(
     *,
     kind: SpanKind = SpanKind.INTERNAL,
     attributes: Mapping[str, Any] | None = None,
+    start_time: int | None = None,
     tracer_provider: trace.TracerProvider | None = None,
 ) -> Iterator[Span]:
     """Run a block inside a span; nests under any active facade, tool or app span.
+
+    *start_time* (epoch nanoseconds, as OTel takes it) starts the span in the past, for a
+    block that begins when something earlier already happened; ``None`` starts it now.
 
     On exit sets ``palmimo.outcome``: ``completed``, ``cancelled`` (``asyncio.CancelledError``)
     or ``failed``. A failure also sets status ERROR and ``error.type`` to the exception's
     class name. Exceptions are re-raised unchanged.
     """
-    with isolated_span(get_tracer(tracer_provider), name, kind=kind, attributes=_clean(attributes)) as s:
+    options: dict[str, Any] = {"kind": kind, "attributes": _clean(attributes)}
+    if start_time is not None:
+        options["start_time"] = start_time
+    with isolated_span(get_tracer(tracer_provider), name, **options) as s:
         try:
             yield s
         except asyncio.CancelledError:
@@ -75,6 +83,28 @@ def span(
             record_outcome(s, Outcome.FAILED, type(exc).__qualname__)
             raise
         record_outcome(s, Outcome.COMPLETED)
+
+
+@never_raises
+def record_span(
+    name: str,
+    *,
+    start_time: int,
+    end_time: int,
+    kind: SpanKind = SpanKind.INTERNAL,
+    attributes: Mapping[str, Any] | None = None,
+    tracer_provider: trace.TracerProvider | None = None,
+) -> None:
+    """Record an interval that has already ended as one span, under the active span if any.
+
+    Times are epoch nanoseconds. An end before the start is recorded as a zero-duration span.
+    Sets ``palmimo.outcome`` to ``completed``. Never raises.
+    """
+    s = start_detached_span(get_tracer(tracer_provider), name, _clean(attributes), kind=kind, start_time=start_time)
+    if s is None:
+        return
+    record_outcome(s, Outcome.COMPLETED)
+    s.end(end_time=max(start_time, end_time))
 
 
 @overload

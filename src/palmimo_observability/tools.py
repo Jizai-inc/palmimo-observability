@@ -59,9 +59,12 @@ class InstrumentedToolSet(AgentToolSet):
         exclude: Iterable[str] | None = None,
         untraced: Iterable[str] = (),
         tracer_provider: trace.TracerProvider | None = None,
+        **options: Any,
     ) -> None:
         ensure_configured(tracer_provider)
-        super().__init__(robot, include=include, exclude=exclude)
+        # Passed through so options added in later palmimo-sdk releases (display_tags,
+        # display_locale in 0.2) keep this a drop-in replacement for AgentToolSet.
+        super().__init__(robot, include=include, exclude=exclude, **options)
         self._untraced = frozenset(untraced)
         self._observed_robot = robot
         self._tracer = get_tracer(tracer_provider)

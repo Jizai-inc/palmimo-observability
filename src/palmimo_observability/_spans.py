@@ -1,5 +1,6 @@
 """Span helpers shared by every instrumented class."""
 
+import time
 from collections.abc import Iterator
 from contextlib import AbstractContextManager, contextmanager
 from typing import Any, Final
@@ -20,7 +21,7 @@ SPAN_OPTIONS: Final[dict[str, Any]] = {
 
 
 @contextmanager
-def isolated_span(tracer: trace.Tracer, name: str, **options: Any) -> Iterator[Span]:
+def isolated_span(tracer: trace.Tracer, name: str, *, start_time: int | None = None, **options: Any) -> Iterator[Span]:
     """``tracer.start_as_current_span`` with :data:`SPAN_OPTIONS`, made safe to wrap robot work in.
 
     The OTel SDK does not catch errors from span processors, so an app-supplied provider can
@@ -28,6 +29,8 @@ def isolated_span(tracer: trace.Tracer, name: str, **options: Any) -> Iterator[S
     the block still runs; a failed end is logged and dropped. The block's own result or
     exception always reaches the caller unchanged. Every span in this library starts here.
     """
+    if start_time is not None:
+        options.update(start_time=start_time, end_on_exit=False)
     entered = _enter(tracer, name, {**SPAN_OPTIONS, **options})
     if entered is None:
         yield INVALID_SPAN
@@ -38,7 +41,11 @@ def isolated_span(tracer: trace.Tracer, name: str, **options: Any) -> Iterator[S
     except BaseException as exc:
         _exit(manager, exc)
         raise
-    _exit(manager, None)
+    else:
+        _exit(manager, None)
+    finally:
+        if start_time is not None:
+            _end_at_or_after_start(span, start_time)
 
 
 @never_raises
@@ -56,12 +63,18 @@ def _exit(manager: AbstractContextManager[Span], exc: BaseException | None) -> N
 
 
 @never_raises
-def start_detached_span(tracer: trace.Tracer, name: str, attributes: dict[str, Any]) -> Span | None:
+def _end_at_or_after_start(span: Span, start_time: int) -> None:
+    span.end(end_time=max(start_time, time.time_ns()))
+
+
+@never_raises
+def start_detached_span(tracer: trace.Tracer, name: str, attributes: dict[str, Any], **options: Any) -> Span | None:
     """Start a span that is not made current and outlives this call; ``None`` if the start failed.
 
     For spans whose start and end happen in different calls (``palmimo.motion``). The caller ends it.
+    *options* override :data:`SPAN_OPTIONS` and may carry ``start_time``.
     """
-    return tracer.start_span(name, attributes=attributes, **SPAN_OPTIONS)
+    return tracer.start_span(name, attributes=attributes, **{**SPAN_OPTIONS, **options})
 
 
 @never_raises

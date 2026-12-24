@@ -121,6 +121,30 @@ metrics:
         requirement_level: required
       - ref: palmimo.motion.name
         requirement_level: recommended
+  - name: palmimo.servo.trajectory_difference
+    brief: >-
+      Magnitude of Position_Trajectory minus measured position per export interval, in degrees.
+      Measures the servo's tracking error without the intentional lag of its motion profile.
+      Uses the same recording conditions as palmimo.servo.position_difference and requires a Position_Trajectory reading for the servo.
+      Recording this metric requires an SDK (palmimo-sdk later than 0.2.0) or driver that supplies ServoTelemetry.position_trajectory, so it is absent with older SDKs unless the driver supplies that field.
+      With Profile_Velocity set to 0, the servo has no motion profile and Position_Trajectory immediately equals the written goal, so the two metrics are equal, except on an axis whose goal the driver smooths before writing (the wave arms): position_difference compares with the requested goal and so also includes that smoothing.
+      Much of the error is proportional to speed and load. Compare accuracy and wear over time for the same motion, servo, and gain.
+      Large on an axis whose gain was lowered (after an overload guard's soft return, for example).
+    instrument: histogram
+    unit: deg
+    stability: development
+    requirement_level: recommended
+    annotations:
+      python: {name: SERVO_TRAJECTORY_DIFFERENCE, member_of: Metric}
+    attributes:
+      - ref: hw.id
+        requirement_level: required
+      - ref: hw.type
+        requirement_level: required
+      - ref: palmimo.servo.direction
+        requirement_level: required
+      - ref: palmimo.motion.name
+        requirement_level: recommended
   - name: palmimo.driver.read_failures
     brief: Failed servo bus reads, every one (the event is rate-limited, the counter is not)
     instrument: counter
